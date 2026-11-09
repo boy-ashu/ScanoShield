@@ -1,6 +1,6 @@
 {% load static %}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="scroll-smooth">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -11,7 +11,28 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <style>
         * { font-family: 'Inter', sans-serif; }
-        body { overflow-x: hidden; background: #0a0a0a; }
+        
+        /* Snap Scrolling Texture */
+        html, body {
+            overflow-x: hidden;
+            background: #05070f;
+            scroll-snap-type: y mandatory;
+            scroll-behavior: smooth;
+        }
+
+        /* Ambient Cyber Grid Texture overlay */
+        body::before {
+            content: '';
+            position: fixed;
+            top: 0; left: 0; width: 100vw; height: 100vh;
+            background-image: 
+                linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+            background-size: 50px 50px;
+            z-index: 1;
+            pointer-events: none;
+        }
+
         canvas#bg-canvas { 
             position: fixed; 
             top: 0; 
@@ -21,9 +42,16 @@
             z-index: 0; 
             pointer-events: none;
         }
-        .content { position: relative; z-index: 10; }
         
-        /* Smooth Entry Animations */
+        .content { position: relative; z-index: 10; }
+
+        .snap-section {
+            scroll-snap-align: start;
+            scroll-snap-stop: always;
+            min-height: 100vh;
+        }
+        
+        /* Entry Animations */
         @keyframes fadeInUp {
             from { opacity: 0; transform: translateY(40px); filter: blur(4px); }
             to { opacity: 1; transform: translateY(0); filter: blur(0); }
@@ -34,7 +62,6 @@
             animation: fadeInUp 0.8s cubic-bezier(0.215, 0.610, 0.355, 1) forwards;
         }
         
-        /* Stagger Delays */
         .delay-1 { animation-delay: 0.1s; }
         .delay-2 { animation-delay: 0.25s; }
         .delay-3 { animation-delay: 0.4s; }
@@ -48,51 +75,136 @@
             background-clip: text;
             color: transparent;
         }
+
+        /* Dropdown Styling */
+        .dropdown-menu {
+            opacity: 0;
+            visibility: hidden;
+            transform: translateY(10px);
+            transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        .dropdown-container:hover .dropdown-menu,
+        .dropdown-menu.active {
+            opacity: 1;
+            visibility: visible;
+            transform: translateY(0);
+        }
     </style>
 </head>
-<body>
+<body class="text-slate-100">
     <canvas id="bg-canvas"></canvas>
     
     <div class="content">
-        <!-- Navigation (Fades in slightly quicker) -->
-        <nav class="fixed top-0 left-0 right-0 z-50 backdrop-blur-xl bg-black/30 border-b border-white/10 fade-in-up">
+        <!-- Navigation -->
+        <nav class="fixed top-0 left-0 right-0 z-50 backdrop-blur-xl bg-black/40 border-b border-white/10 fade-in-up">
             <div class="max-w-7xl mx-auto px-6 py-4 flex justify-between items-center">
-                <div class="text-2xl font-bold bg-gradient-to-r from-cyan-400 to-blue-500 bg-clip-text text-transparent">
+                <div class="text-2xl font-bold bg-gradient-to-r from-cyan-400 via-blue-400 to-indigo-500 bg-clip-text text-transparent tracking-tight">
                     Scano<span class="text-white">Shield</span>
                 </div>
-                <div class="flex gap-6">
-                    <a href="#home" class="text-gray-300 hover:text-cyan-400 transition">Home</a>
-                    <a href="#features" class="text-gray-300 hover:text-cyan-400 transition">Tools</a>
-                    <a href="#how-it-works" class="text-gray-300 hover:text-cyan-400 transition">How It Works</a>
-                    <a href="#insights" class="text-gray-300 hover:text-cyan-400 transition">Insights</a>
-                    <a href="{% url 'cyber_news_page' %}" class="px-4 py-2 rounded-lg bg-slate-900 border border-slate-800 hover:border-blue-500/50 text-slate-300 text-sm font-medium transition">Live Cyber News</a>
-                    <a href="{% url 'login_page' %}" class="inline-flex items-center justify-center px-5 py-3 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-bold text-sm transition-all shadow-lg shadow-cyan-500/20 transform active:scale-95">
-                    🛡️ Request Access
-                    </a>
-                    <a href="{% url 'login_page' %}" class="inline-flex items-center justify-center px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm transition-all shadow-lg shadow-blue-600/20 transform active:scale-95">
-                    🛡️ Pro Console
+                
+                <div class="flex items-center gap-6">
+                    <!-- Navigation Dropdown Menu -->
+                    <div class="relative dropdown-container">
+                        <button id="navDropdownBtn" class="flex items-center gap-1 text-gray-300 hover:text-cyan-400 transition text-sm font-medium py-2">
+                            <span>Navigation</span>
+                            <svg class="w-4 h-4 transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                            </svg>
+                        </button>
+                        
+                        <div class="dropdown-menu absolute left-0 mt-2 w-56 rounded-2xl bg-slate-900/90 backdrop-blur-2xl border border-white/10 shadow-2xl p-2 z-50">
+                            <a href="#home" class="flex items-center gap-3 p-3 rounded-xl hover:bg-white/5 transition">
+                                <span class="text-lg">🏠</span>
+                                <div>
+                                    <div class="text-sm font-semibold text-white">Home</div>
+                                    <div class="text-xs text-gray-400">Main portal</div>
+                                </div>
+                            </a>
+                            <a href="#cybersecurity" class="flex items-center gap-3 p-3 rounded-xl hover:bg-white/5 transition">
+                                <span class="text-lg">🔐</span>
+                                <div>
+                                    <div class="text-sm font-semibold text-white">Cybersecurity</div>
+                                    <div class="text-xs text-gray-400">Threat intelligence</div>
+                                </div>
+                            </a>
+                            <a href="#how-it-works" class="flex items-center gap-3 p-3 rounded-xl hover:bg-white/5 transition">
+                                <span class="text-lg">⚙️</span>
+                                <div>
+                                    <div class="text-sm font-semibold text-white">How It Works</div>
+                                    <div class="text-xs text-gray-400">Architecture & workflow</div>
+                                </div>
+                            </a>
+                            <a href="#team" class="flex items-center gap-3 p-3 rounded-xl hover:bg-white/5 transition">
+                                <span class="text-lg">👥</span>
+                                <div>
+                                    <div class="text-sm font-semibold text-white">Team</div>
+                                    <div class="text-xs text-gray-400">Core developers</div>
+                                </div>
+                            </a>
+                        </div>
+                    </div>
+
+                    <!-- Interactive Tools Dropdown -->
+                    <div class="relative dropdown-container">
+                        <button id="toolsDropdownBtn" class="flex items-center gap-1 text-gray-300 hover:text-cyan-400 transition text-sm font-medium py-2">
+                            <span>Tools & Modules</span>
+                            <svg class="w-4 h-4 transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                            </svg>
+                        </button>
+                        
+                        <div class="dropdown-menu absolute left-0 mt-2 w-64 rounded-2xl bg-slate-900/90 backdrop-blur-2xl border border-white/10 shadow-2xl p-2 z-50">
+                            <a href="/file-scanner/" class="flex items-start gap-3 p-3 rounded-xl hover:bg-white/5 transition">
+                                <span class="text-xl">📁</span>
+                                <div>
+                                    <div class="text-sm font-semibold text-white">File Scanner</div>
+                                    <div class="text-xs text-gray-400">Malware & entropy audit</div>
+                                </div>
+                            </a>
+                            <a href="{% url 'fraud_scanner_page' %}" class="flex items-start gap-3 p-3 rounded-xl hover:bg-white/5 transition">
+                                <span class="text-xl">🛡️</span>
+                                <div>
+                                    <div class="text-sm font-semibold text-white">Fraud Detector</div>
+                                    <div class="text-xs text-gray-400">UPI, Phone, & Phishing check</div>
+                                </div>
+                            </a>
+                            <a href="/password/" class="flex items-start gap-3 p-3 rounded-xl hover:bg-white/5 transition">
+                                <span class="text-xl">🔑</span>
+                                <div>
+                                    <div class="text-sm font-semibold text-white">Password Auditor</div>
+                                    <div class="text-xs text-gray-400">HIBP leak & strength check</div>
+                                </div>
+                            </a>
+                        </div>
+                    </div>
+                    
+                    <a href="{% url 'cyber_news_page' %}" class="px-4 py-2 rounded-lg bg-slate-900/80 border border-slate-700/50 hover:border-blue-500/50 text-slate-300 text-sm font-medium transition backdrop-blur-md">Live News</a>
+                    
+                    <a href="{% url 'login_page' %}" class="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-bold text-sm transition-all shadow-lg shadow-cyan-500/20 active:scale-95">
+                        🛡️ Console Access
                     </a>
                 </div>
             </div>
         </nav>
 
-        <!-- Hero Section (Staggered Load) -->
-        <section id="home" class="min-h-screen flex items-center justify-center px-6">
+        <!-- Hero Section -->
+        <section id="home" class="snap-section flex items-center justify-center px-6 relative">
             <div class="text-center max-w-4xl mx-auto">
-                <div class="inline-block px-4 py-2 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 text-sm mb-6 backdrop-blur-sm fade-in-up delay-1">
-                    🔒 Advanced Security Platform
+                <div class="inline-block px-4 py-2 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 text-sm mb-6 backdrop-blur-md fade-in-up delay-1">
+                    🔒 Cyber Threat Intelligence Platform
                 </div>
-                <h1 class="text-6xl md:text-8xl font-bold bg-gradient-to-r from-white via-cyan-200 to-blue-400 bg-clip-text text-transparent mb-6 fade-in-up delay-2">
-                    Complete File & Password Security
+                <h1 class="text-6xl md:text-8xl font-bold bg-gradient-to-r from-white via-cyan-200 to-blue-400 bg-clip-text text-transparent mb-6 fade-in-up delay-2 tracking-tight">
+                    Complete File & Threat Security
                 </h1>
                 <p class="text-xl text-gray-400 mb-10 max-w-2xl mx-auto fade-in-up delay-3">
-                    Malware detection, entropy analysis, and breach monitoring — all in one place.
+                    Malware detection, entropy analysis, and real-time fraud monitoring — unified in one engine.
                 </p>
                 <div class="flex flex-col sm:flex-row gap-4 justify-center fade-in-up delay-4">
                     <a href="#features" class="px-8 py-4 bg-gradient-to-r from-cyan-500 to-blue-500 rounded-xl font-semibold hover:scale-105 transition transform shadow-lg shadow-cyan-500/25">
-                        Explore Tools
+                        Explore Modules
                     </a>
-                    <a href="/file-scanner/" class="px-8 py-4 border border-white/20 rounded-xl font-semibold hover:bg-white/5 transition">
+                    <a href="/file-scanner/" class="px-8 py-4 border border-white/20 rounded-xl font-semibold hover:bg-white/10 backdrop-blur-sm transition">
                         Start Scanning →
                     </a>
                 </div>
@@ -100,82 +212,73 @@
         </section>
 
         <!-- Features Section -->
-        <section id="features" class="py-24 px-6">
-            <div class="max-w-6xl mx-auto">
+        <section id="features" class="snap-section flex items-center justify-center px-6 py-24">
+            <div class="max-w-6xl mx-auto w-full">
                 <div class="text-center mb-16">
                     <h2 class="text-4xl md:text-5xl font-bold text-white mb-4">Powerful Security Tools</h2>
-                    <p class="text-gray-400 text-lg">Choose the tool you need for comprehensive protection</p>
+                    <p class="text-gray-400 text-lg">Comprehensive defense mechanisms tailored for speed and privacy</p>
                 </div>
                 
                 <div class="grid md:grid-cols-3 gap-8">
-                    <a href="/file-scanner/" class="group relative bg-white/5 backdrop-blur-xl rounded-2xl p-8 border border-white/10 hover:border-cyan-500/50 transition-all duration-500 hover:scale-105">
-                        <div class="absolute inset-0 bg-gradient-to-r from-cyan-500/10 to-blue-500/10 rounded-2xl opacity-0 group-hover:opacity-100 transition"></div>
+                    <!-- File Security -->
+                    <a href="/file-scanner/" class="group relative bg-slate-900/40 backdrop-blur-2xl rounded-3xl p-8 border border-white/10 hover:border-cyan-500/50 transition-all duration-500 hover:-translate-y-2">
+                        <div class="absolute inset-0 bg-gradient-to-b from-cyan-500/10 to-transparent rounded-3xl opacity-0 group-hover:opacity-100 transition"></div>
                         <div class="relative">
-                            <div class="w-16 h-16 bg-cyan-500/20 rounded-xl flex items-center justify-center mb-6">
+                            <div class="w-16 h-16 bg-cyan-500/20 rounded-2xl flex items-center justify-center mb-6 border border-cyan-500/30">
                                 <svg class="w-8 h-8 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
                                 </svg>
                             </div>
                             <h3 class="text-2xl font-bold text-white mb-3">File Security Scanner</h3>
-                            <p class="text-gray-400 mb-6">Deep scan files for malware, suspicious patterns, entropy analysis, and VirusTotal integration.</p>
+                            <p class="text-gray-400 mb-6">Deep scan binaries for malware, suspicious byte patterns, and entropy analysis.</p>
                             <div class="flex flex-wrap gap-2 mb-6">
-                                <span class="px-2 py-1 bg-cyan-500/10 text-cyan-400 text-xs rounded">Malware Detection</span>
-                                <span class="px-2 py-1 bg-cyan-500/10 text-cyan-400 text-xs rounded">Entropy Analysis</span>
-                                <span class="px-2 py-1 bg-cyan-500/10 text-cyan-400 text-xs rounded">VirusTotal API</span>
+                                <span class="px-2.5 py-1 bg-cyan-500/10 text-cyan-400 text-xs rounded-lg border border-cyan-500/20">Malware Detection</span>
+                                <span class="px-2.5 py-1 bg-cyan-500/10 text-cyan-400 text-xs rounded-lg border border-cyan-500/20">Entropy Analysis</span>
                             </div>
                             <div class="inline-flex items-center gap-2 text-cyan-400 font-semibold group-hover:gap-3 transition">
-                                Launch Scanner 
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
-                                </svg>
+                                Launch Scanner →
                             </div>
                         </div>
                     </a>
 
-                    <a href="{% url 'fraud_scanner_page' %}" class="group relative bg-white/5 backdrop-blur-xl rounded-2xl p-8 border border-white/10 hover:border-orange-500/50 transition-all duration-500 hover:scale-105">
-                        <div class="absolute inset-0 bg-gradient-to-r from-orange-500/10 to-red-500/10 rounded-2xl opacity-0 group-hover:opacity-100 transition"></div>
+                    <!-- Fraud Detector -->
+                    <a href="{% url 'fraud_scanner_page' %}" class="group relative bg-slate-900/40 backdrop-blur-2xl rounded-3xl p-8 border border-white/10 hover:border-orange-500/50 transition-all duration-500 hover:-translate-y-2">
+                        <div class="absolute inset-0 bg-gradient-to-b from-orange-500/10 to-transparent rounded-3xl opacity-0 group-hover:opacity-100 transition"></div>
                         <div class="relative">
-                            <div class="w-16 h-16 bg-orange-500/20 rounded-xl flex items-center justify-center mb-6">
+                            <div class="w-16 h-16 bg-orange-500/20 rounded-2xl flex items-center justify-center mb-6 border border-orange-500/30">
                                 <svg class="w-8 h-8 text-orange-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>
                                 </svg>
                             </div>
                             <h3 class="text-2xl font-bold text-white mb-3">Fraud Detector</h3>
-                            <p class="text-gray-400 mb-6">Analyze suspicious UPI IDs, Phone numbers, URLs, and Emails for scams and phishing threats.</p>
+                            <p class="text-gray-400 mb-6">Analyze suspicious UPI IDs, Phone numbers, URLs, and emails for scam signatures.</p>
                             <div class="flex flex-wrap gap-2 mb-6">
-                                <span class="px-2 py-1 bg-orange-500/10 text-orange-400 text-xs rounded">UPI/VPA Check</span>
-                                <span class="px-2 py-1 bg-orange-500/10 text-orange-400 text-xs rounded">Phishing URL</span>
-                                <span class="px-2 py-1 bg-orange-500/10 text-orange-400 text-xs rounded">Scam Alert</span>
+                                <span class="px-2.5 py-1 bg-orange-500/10 text-orange-400 text-xs rounded-lg border border-orange-500/20">UPI / VPA Check</span>
+                                <span class="px-2.5 py-1 bg-orange-500/10 text-orange-400 text-xs rounded-lg border border-orange-500/20">Phishing URL</span>
                             </div>
                             <div class="inline-flex items-center gap-2 text-orange-400 font-semibold group-hover:gap-3 transition">
-                                Launch Fraud Shield 
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
-                                </svg>
+                                Launch Fraud Shield →
                             </div>
                         </div>
                     </a>
 
-                    <a href="/password/" class="group relative bg-white/5 backdrop-blur-xl rounded-2xl p-8 border border-white/10 hover:border-purple-500/50 transition-all duration-500 hover:scale-105">
-                        <div class="absolute inset-0 bg-gradient-to-r from-purple-500/10 to-pink-500/10 rounded-2xl opacity-0 group-hover:opacity-100 transition"></div>
+                    <!-- Password Auditor -->
+                    <a href="/password/" class="group relative bg-slate-900/40 backdrop-blur-2xl rounded-3xl p-8 border border-white/10 hover:border-purple-500/50 transition-all duration-500 hover:-translate-y-2">
+                        <div class="absolute inset-0 bg-gradient-to-b from-purple-500/10 to-transparent rounded-3xl opacity-0 group-hover:opacity-100 transition"></div>
                         <div class="relative">
-                            <div class="w-16 h-16 bg-purple-500/20 rounded-xl flex items-center justify-center mb-6">
+                            <div class="w-16 h-16 bg-purple-500/20 rounded-2xl flex items-center justify-center mb-6 border border-purple-500/30">
                                 <svg class="w-8 h-8 text-purple-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path>
                                 </svg>
                             </div>
                             <h3 class="text-2xl font-bold text-white mb-3">Password Auditor</h3>
-                            <p class="text-gray-400 mb-6">Real-time password strength evaluation, entropy calculation, and breach detection using HIBP.</p>
+                            <p class="text-gray-400 mb-6">Real-time password entropy calculation and breach exposure verification via HIBP.</p>
                             <div class="flex flex-wrap gap-2 mb-6">
-                                <span class="px-2 py-1 bg-purple-500/10 text-purple-400 text-xs rounded">Entropy Check</span>
-                                <span class="px-2 py-1 bg-purple-500/10 text-purple-400 text-xs rounded">Breach Detection</span>
-                                <span class="px-2 py-1 bg-purple-500/10 text-purple-400 text-xs rounded">Secure Generator</span>
+                                <span class="px-2.5 py-1 bg-purple-500/10 text-purple-400 text-xs rounded-lg border border-purple-500/20">k-Anonymity API</span>
+                                <span class="px-2.5 py-1 bg-purple-500/10 text-purple-400 text-xs rounded-lg border border-purple-500/20">Breach Check</span>
                             </div>
                             <div class="inline-flex items-center gap-2 text-purple-400 font-semibold group-hover:gap-3 transition">
-                                Launch Auditor
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
-                                </svg>
+                                Launch Auditor →
                             </div>
                         </div>
                     </a>
@@ -183,93 +286,101 @@
             </div>
         </section>
 
-        <!-- Security Stats -->
-        <section class="py-20 px-6 bg-gradient-to-r from-cyan-950/30 to-purple-950/30">
-            <div class="max-w-6xl mx-auto">
-                <div class="grid md:grid-cols-4 gap-6 text-center">
-                    <div class="p-6">
-                        <div class="stat-number text-5xl">70+</div>
-                        <div class="text-gray-400 mt-2">Antivirus Engines</div>
-                        <div class="text-xs text-cyan-400">VirusTotal Integration</div>
+        <!-- Cybersecurity Insights & Defense Section -->
+        <section id="cybersecurity" class="snap-section flex items-center justify-center px-6 py-24">
+            <div class="max-w-6xl mx-auto w-full">
+                <div class="text-center mb-16">
+                    <h2 class="text-4xl md:text-5xl font-bold text-white mb-4">Proactive Threat Intelligence</h2>
+                    <p class="text-gray-400 text-lg">Understanding modern vectors to safeguard digital identities and infrastructure</p>
+                </div>
+
+                <div class="grid md:grid-cols-3 gap-8">
+                    <div class="bg-slate-900/40 backdrop-blur-2xl border border-white/10 rounded-3xl p-8 hover:border-cyan-500/30 transition">
+                        <div class="text-3xl mb-4">🔍</div>
+                        <h3 class="text-xl font-bold text-white mb-2">Static & Dynamic Malware Analysis</h3>
+                        <p class="text-gray-400 text-sm leading-relaxed">
+                            Detecting concealed payloads, packed executables, and high-entropy code signatures before execution mitigates zero-day vulnerabilities across client environments.
+                        </p>
                     </div>
-                    <div class="p-6">
-                        <div class="stat-number text-5xl">12B+</div>
-                        <div class="text-gray-400 mt-2">Breached Records</div>
-                        <div class="text-xs text-cyan-400">HIBP Database</div>
+
+                    <div class="bg-slate-900/40 backdrop-blur-2xl border border-white/10 rounded-3xl p-8 hover:border-orange-500/30 transition">
+                        <div class="text-3xl mb-4">🛡️</div>
+                        <h3 class="text-xl font-bold text-white mb-2">Social Engineering & Fraud Shielding</h3>
+                        <p class="text-gray-400 text-sm leading-relaxed">
+                            Cross-verifying suspicious domains, payment VPAs, and communication numbers against threat intelligence databases protects users from phishing vectors.
+                        </p>
                     </div>
-                    <div class="p-6">
-                        <div class="stat-number text-5xl">99.9%</div>
-                        <div class="text-gray-400 mt-2">Detection Rate</div>
-                        <div class="text-xs text-cyan-400">For Known Malware</div>
-                    </div>
-                    <div class="p-6">
-                        <div class="stat-number text-5xl">Zero</div>
-                        <div class="text-gray-400 mt-2">Data Retention</div>
-                        <div class="text-xs text-cyan-400">Privacy First</div>
+
+                    <div class="bg-slate-900/40 backdrop-blur-2xl border border-white/10 rounded-3xl p-8 hover:border-purple-500/30 transition">
+                        <div class="text-3xl mb-4">🔐</div>
+                        <h3 class="text-xl font-bold text-white mb-2">Zero-Knowledge Credential Auditing</h3>
+                        <p class="text-gray-400 text-sm leading-relaxed">
+                            Using $k$-Anonymity cryptographic model checks against compromised databases ensures user credential integrity without revealing sensitive plaintext passwords.
+                        </p>
                     </div>
                 </div>
             </div>
         </section>
 
-        <!-- How It Works -->
-        <section id="how-it-works" class="py-24 px-6">
-            <div class="max-w-6xl mx-auto">
+        <!-- How It Works Section -->
+        <section id="how-it-works" class="snap-section flex items-center justify-center px-6 py-24">
+            <div class="max-w-6xl mx-auto w-full">
                 <div class="text-center mb-16">
-                    <h2 class="text-4xl md:text-5xl font-bold text-white mb-4">How It Works</h2>
-                    <p class="text-gray-400 text-lg">Simple, fast, and secure</p>
+                    <h2 class="text-4xl md:text-5xl font-bold text-white mb-4">Architecture & Workflow</h2>
+                    <p class="text-gray-400 text-lg">Designed for maximum security and minimal latency</p>
                 </div>
 
-                <div class="grid md:grid-cols-3 gap-12">
-                    <div>
-                        <h3 class="text-2xl font-bold text-cyan-400 mb-6 flex items-center gap-2"><span class="text-4xl">📁</span> File Scanner</h3>
+                <div class="grid md:grid-cols-3 gap-8">
+                    <div class="bg-slate-900/30 border border-white/10 rounded-3xl p-8 backdrop-blur-xl">
+                        <h3 class="text-2xl font-bold text-cyan-400 mb-6 flex items-center gap-2"><span class="text-3xl">📁</span> File Scanner</h3>
                         <div class="space-y-4">
                             <div class="flex gap-4 items-start">
                                 <div class="w-8 h-8 rounded-full bg-cyan-500/20 flex items-center justify-center text-cyan-400 font-bold">1</div>
-                                <div><p class="font-semibold text-white">Upload any file</p><p class="text-gray-400 text-sm">Drag & drop or click to select</p></div>
+                                <div><p class="font-semibold text-white">Upload File</p><p class="text-gray-400 text-sm">Drag & drop local files</p></div>
                             </div>
                             <div class="flex gap-4 items-start">
                                 <div class="w-8 h-8 rounded-full bg-cyan-500/20 flex items-center justify-center text-cyan-400 font-bold">2</div>
-                                <div><p class="font-semibold text-white">Deep analysis</p><p class="text-gray-400 text-sm">Entropy, magic bytes, pattern matching, VirusTotal</p></div>
+                                <div><p class="font-semibold text-white">Deep Inspection</p><p class="text-gray-400 text-sm">Magic bytes & entropy checks</p></div>
                             </div>
                             <div class="flex gap-4 items-start">
                                 <div class="w-8 h-8 rounded-full bg-cyan-500/20 flex items-center justify-center text-cyan-400 font-bold">3</div>
-                                <div><p class="font-semibold text-white">Get detailed report</p><p class="text-gray-400 text-sm">Risk score, threats, and recommendations</p></div>
+                                <div><p class="font-semibold text-white">Threat Analysis</p><p class="text-gray-400 text-sm">Detailed risk metric evaluation</p></div>
                             </div>
                         </div>
                     </div>
 
-                    <div>
-                        <h3 class="text-2xl font-bold text-orange-400 mb-6 flex items-center gap-2"><span class="text-4xl">🛡️</span> Fraud Detector</h3>
+                    <div class="bg-slate-900/30 border border-white/10 rounded-3xl p-8 backdrop-blur-xl">
+                        <h3 class="text-2xl font-bold text-orange-400 mb-6 flex items-center gap-2"><span class="text-3xl">🛡️</span> Fraud Engine</h3>
                         <div class="space-y-4">
                             <div class="flex gap-4 items-start">
                                 <div class="w-8 h-8 rounded-full bg-orange-500/20 flex items-center justify-center text-orange-400 font-bold">1</div>
-                                <div><p class="font-semibold text-white">Input suspicious data</p><p class="text-gray-400 text-sm">Enter UPI ID, Phone, URL, Email or upload QR code</p></div>
+                                <div><p class="font-semibold text-white">Input Details</p><p class="text-gray-400 text-sm">Pass URL, VPA, or Phone</p></div>
                             </div>
                             <div class="flex gap-4 items-start">
                                 <div class="w-8 h-8 rounded-full bg-orange-500/20 flex items-center justify-center text-orange-400 font-bold">2</div>
-                                <div><p class="font-semibold text-white">Cross-verification</p><p class="text-gray-400 text-sm">Scans WHOIS logs, UPI structures, OSINT & social profiles</p></div>
+                                <div><p class="font-semibold text-white">Cross Verification</p><p class="text-gray-400 text-sm">Scans WHOIS and threat database</p></div>
                             </div>
                             <div class="flex gap-4 items-start">
                                 <div class="w-8 h-8 rounded-full bg-orange-500/20 flex items-center justify-center text-orange-400 font-bold">3</div>
-                                <div><p class="font-semibold text-white">Instant fraud alert</p><p class="text-gray-400 text-sm">Identifies threat level, potential scams & structural bugs</p></div>
+                                <div><p class="font-semibold text-white">Scam Alert</p><p class="text-gray-400 text-sm">Displays safety indicator</p></div>
                             </div>
                         </div>
                     </div>
 
-                    <div>
-                        <h3 class="text-2xl font-bold text-purple-400 mb-6 flex items-center gap-2"><span class="text-4xl">🔑</span> Password Auditor</h3>
+                    <div class="bg-slate-900/30 border border-white/10 rounded-3xl p-8 backdrop-blur-xl">
+                        <h3 class="text-2xl font-bold text-purple-400 mb-6 flex items-center gap-2"><span class="text-3xl">🔑</span> Password Check</h3>
                         <div class="space-y-4">
                             <div class="flex gap-4 items-start">
                                 <div class="w-8 h-8 rounded-full bg-purple-500/20 flex items-center justify-center text-purple-400 font-bold">1</div>
-                                <div><p class="font-semibold text-white">Type or paste password</p><p class="text-gray-400 text-sm">Real‑time strength analysis</p></div>
+                                <div><p class="font-semibold text-white">Input String</p><p class="text-gray-400 text-sm">Evaluates password locally</p></div>
                             </div>
                             <div class="flex gap-4 items-start">
                                 <div class="w-8 h-8 rounded-full bg-purple-500/20 flex items-center justify-center text-purple-400 font-bold">2</div>
-                                <div><p class="font-semibold text-white">Privacy‑first breach check</p><p class="text-gray-400 text-sm">K‑Anonymity API — never sends full password</p></div>
+                                <div><p class="font-semibold text-white">k-Anonymity Scan</p><p class="text-gray-400 text-sm">SHA-1 prefix check on HIBP</p></div>
                             </div>
                             <div class="flex gap-4 items-start">
                                 <div class="w-8 h-8 rounded-full bg-purple-500/20 flex items-center justify-center text-purple-400 font-bold">3</div>
-                                <div><p class="font-semibold text-white">Get actionable advice</p><p class="text-gray-400 text-sm">Strength score, entropy, and secure generator</p></div>
+                                <div><p class="font-semibold text-white">Generate Recommendation</p><p class="text-gray-400 text-sm">Generates safe alternatives</p></div>
                             </div>
                         </div>
                     </div>
@@ -277,83 +388,103 @@
             </div>
         </section>
 
-        <!-- Latest Security Insights -->
-        <section id="insights" class="py-24 px-6 bg-black/40">
-            <div class="max-w-6xl mx-auto">
+        <!-- Development Team Section -->
+        <section id="team" class="snap-section flex items-center justify-center px-6 py-24">
+            <div class="max-w-6xl mx-auto w-full">
                 <div class="text-center mb-16">
-                    <h2 class="text-4xl md:text-5xl font-bold text-white mb-4">Security Insights</h2>
-                    <p class="text-gray-400 text-lg">Stay ahead of emerging threats</p>
+                    <h2 class="text-4xl md:text-5xl font-bold text-white mb-4">Meet the Engineers</h2>
+                    <p class="text-gray-400 text-lg">The core developers behind ScanoShield threat analysis platform</p>
                 </div>
+
                 <div class="grid md:grid-cols-3 gap-8">
-                    <div class="bg-white/5 rounded-2xl p-6 border border-white/10 hover:border-cyan-500/30 transition">
-                        <div class="text-cyan-400 text-sm uppercase tracking-wider mb-2">Threat Report</div>
-                        <h3 class="text-xl font-bold text-white mb-2">Ransomware Up 41% in 2026</h3>
-                        <p class="text-gray-400 text-sm">New variants bypassing traditional defenses. Always scan email attachments.</p>
-                        <div class="mt-4 text-xs text-gray-500">Updated: June 2026</div>
+                    <!-- Vanshika Verma -->
+                    <div class="bg-slate-900/40 backdrop-blur-2xl rounded-3xl p-8 border border-white/10 text-center hover:border-cyan-500/40 transition">
+                        <div class="w-24 h-24 mx-auto mb-6 rounded-2xl bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center text-2xl font-bold text-white shadow-lg shadow-cyan-500/20">
+                            VV
+                        </div>
+                        <h3 class="text-2xl font-bold text-white mb-1">Vanshika Verma</h3>
+                        <p class="text-cyan-400 text-sm font-medium mb-4">Security Architect & Developer</p>
+                        <p class="text-gray-400 text-sm leading-relaxed">
+                            Specializing in threat modeling, entropy evaluation algorithms, and backend cybersecurity workflow integration.
+                        </p>
                     </div>
-                    <div class="bg-white/5 rounded-2xl p-6 border border-white/10 hover:border-cyan-500/30 transition">
-                        <div class="text-cyan-400 text-sm uppercase tracking-wider mb-2">Password Tips</div>
-                        <h3 class="text-xl font-bold text-white mb-2">15 Billion Passwords Leaked</h3>
-                        <p class="text-gray-400 text-sm">HIBP now tracks 15B+ records. Your password might be compromised.</p>
-                        <div class="mt-4 text-xs text-gray-500">Check yours with our Auditor</div>
+
+                    <!-- Ashutosh Negi -->
+                    <div class="bg-slate-900/40 backdrop-blur-2xl rounded-3xl p-8 border border-white/10 text-center hover:border-blue-500/40 transition">
+                        <div class="w-24 h-24 mx-auto mb-6 rounded-2xl bg-gradient-to-tr from-blue-500 to-indigo-600 flex items-center justify-center text-2xl font-bold text-white shadow-lg shadow-blue-500/20">
+                            AN
+                        </div>
+                        <h3 class="text-2xl font-bold text-white mb-1">Ashutosh Negi</h3>
+                        <p class="text-blue-400 text-sm font-medium mb-4">Full-Stack Security Developer</p>
+                        <p class="text-gray-400 text-sm leading-relaxed">
+                            Focused on Django platform architecture, file scanning engines, API integrations, and real-time interactive user interfaces.
+                        </p>
                     </div>
-                    <div class="bg-white/5 rounded-2xl p-6 border border-white/10 hover:border-cyan-500/30 transition">
-                        <div class="text-cyan-400 text-sm uppercase tracking-wider mb-2">Zero‑Day Alert</div>
-                        <h3 class="text-xl font-bold text-white mb-2">New PDF Exploit in Wild</h3>
-                        <p class="text-gray-400 text-sm">Malicious PDFs using JavaScript to download malware. Always verify sources.</p>
-                        <div class="mt-4 text-xs text-gray-500">Scan all PDFs before opening</div>
+
+                    <!-- Abhey Sharma -->
+                    <div class="bg-slate-900/40 backdrop-blur-2xl rounded-3xl p-8 border border-white/10 text-center hover:border-purple-500/40 transition">
+                        <div class="w-24 h-24 mx-auto mb-6 rounded-2xl bg-gradient-to-tr from-purple-500 to-indigo-600 flex items-center justify-center text-2xl font-bold text-white shadow-lg shadow-purple-500/20">
+                            AS
+                        </div>
+                        <h3 class="text-2xl font-bold text-white mb-1">Abhey Sharma</h3>
+                        <p class="text-purple-400 text-sm font-medium mb-4">Threat Intelligence Specialist</p>
+                        <p class="text-gray-400 text-sm leading-relaxed">
+                            Focusing on fraud detection engines, database cross-verification, WHOIS analysis, and user credential protection mechanisms.
+                        </p>
                     </div>
                 </div>
             </div>
         </section>
 
-        <!-- Call to Action -->
-        <section class="py-20 px-6">
-            <div class="max-w-4xl mx-auto text-center bg-gradient-to-r from-cyan-600/20 to-purple-600/20 rounded-3xl p-12 border border-white/10 backdrop-blur-sm">
-                <h2 class="text-3xl md:text-4xl font-bold text-white mb-4">Ready to secure your digital life?</h2>
-                <p class="text-gray-300 mb-8">Start using ScanoShield’s file scanner and password auditor now – completely free.</p>
-                <div class="flex flex-wrap gap-4 justify-center">
-                    <a href="/file-scanner/" class="px-6 py-3 bg-cyan-500 hover:bg-cyan-600 rounded-xl font-semibold transition">Scan a File</a>
-                    <a href="/password/" class="px-6 py-3 bg-purple-500 hover:bg-purple-600 rounded-xl font-semibold transition">Audit a Password</a>
-                    <a href="{% url 'fraud_scanner_page' %}" class="px-6 py-3 bg-orange-500 hover:bg-orange-600 text-white rounded-xl font-semibold transition shadow-lg shadow-orange-500/20">Check for Fraud</a>
+        <!-- Insights & CTA Section -->
+        <section id="insights" class="snap-section flex items-center justify-center px-6 py-24">
+            <div class="max-w-5xl mx-auto w-full text-center">
+                <div class="bg-gradient-to-r from-cyan-950/40 via-slate-900/60 to-purple-950/40 rounded-3xl p-12 border border-white/10 backdrop-blur-2xl shadow-2xl">
+                    <h2 class="text-4xl font-bold text-white mb-4">Ready to test your digital assets?</h2>
+                    <p class="text-gray-300 mb-8 max-w-xl mx-auto">Analyze files, credentials, and suspicious data using our zero-retention analysis platform.</p>
+                    <div class="flex flex-wrap gap-4 justify-center">
+                        <a href="/file-scanner/" class="px-6 py-3 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold rounded-xl transition">Scan File</a>
+                        <a href="/password/" class="px-6 py-3 bg-purple-600 hover:bg-purple-500 text-white font-bold rounded-xl transition">Audit Password</a>
+                        <a href="{% url 'fraud_scanner_page' %}" class="px-6 py-3 bg-orange-500 hover:bg-orange-400 text-white font-bold rounded-xl transition">Detect Fraud</a>
+                    </div>
                 </div>
             </div>
         </section>
 
         <!-- Footer -->
-        <footer class="border-t border-white/10 py-8 text-center text-gray-500 text-sm">
-            <p>ScanoShield - Advanced Security Platform | Powered by Django & Three.js</p>
-            <p class="text-xs mt-2">No files or passwords are stored. Privacy by design.</p>
+        <footer class="border-t border-white/10 py-8 text-center text-gray-500 text-sm backdrop-blur-lg">
+            <p>ScanoShield - Cyber Threat Analysis Platform | Designed & Developed by Vanshika Verma, Ashutosh Negi & Abhey Sharma</p>
+            <p class="text-xs mt-1 text-gray-600">Zero file logs stored. Privacy by design.</p>
         </footer>
     </div>
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <script>
-        // Three.js Interactive 3D Background with Scroll Effect
+        // Three.js Interactive background renderer
         const scene = new THREE.Scene();
         const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
-        const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('bg-canvas'), alpha: true });
+        const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('bg-canvas'), alpha: true, antialias: true });
         renderer.setSize(window.innerWidth, window.innerHeight);
-        renderer.setPixelRatio(window.devicePixelRatio);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 
         const geometry = new THREE.TorusKnotGeometry(3, 0.8, 200, 32, 3, 4);
         const material = new THREE.MeshStandardMaterial({ color: 0x06b6d4, wireframe: true, emissive: 0x06b6d4, emissiveIntensity: 0.3 });
         const torusKnot = new THREE.Mesh(geometry, material);
         scene.add(torusKnot);
 
-        // Subtly animating the background mesh entry scale
         torusKnot.scale.set(0.1, 0.1, 0.1);
 
         const particleCount = 2000;
         const particlesGeometry = new THREE.BufferGeometry();
         const particlesPositions = new Float32Array(particleCount * 3);
+        
         for (let i = 0; i < particleCount; i++) {
             particlesPositions[i*3] = (Math.random() - 0.5) * 200;
             particlesPositions[i*3+1] = (Math.random() - 0.5) * 100;
             particlesPositions[i*3+2] = (Math.random() - 0.5) * 100 - 50;
         }
         particlesGeometry.setAttribute('position', new THREE.BufferAttribute(particlesPositions, 3));
-        const particlesMaterial = new THREE.PointsMaterial({ color: 0x06b6d4, size: 0.1, transparent: true, opacity: 0.6 });
+        const particlesMaterial = new THREE.PointsMaterial({ color: 0x06b6d4, size: 0.12, transparent: true, opacity: 0.6 });
         const particles = new THREE.Points(particlesGeometry, particlesMaterial);
         scene.add(particles);
 
@@ -362,9 +493,6 @@
         const pointLight = new THREE.PointLight(0x06b6d4, 1);
         pointLight.position.set(10, 10, 10);
         scene.add(pointLight);
-        const pointLight2 = new THREE.PointLight(0xff0066, 0.5);
-        pointLight2.position.set(-10, 5, 10);
-        scene.add(pointLight2);
 
         camera.position.z = 15;
         camera.position.y = 2;
@@ -388,7 +516,6 @@
         function animate(time) {
             lenis.raf(time);
             
-            // Smoothly ease the 3D canvas scale from 0.1 to 1 on initial load
             if (torusKnot.scale.x < 1) {
                 torusKnot.scale.x += 0.02;
                 torusKnot.scale.y += 0.02;
@@ -413,6 +540,32 @@
             camera.aspect = window.innerWidth / window.innerHeight;
             camera.updateProjectionMatrix();
             renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // Mobile / Touch click fallback for Dropdowns
+        const navDropdownBtn = document.getElementById('navDropdownBtn');
+        const toolsDropdownBtn = document.getElementById('toolsDropdownBtn');
+
+        if (navDropdownBtn) {
+            navDropdownBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const menu = navDropdownBtn.nextElementSibling;
+                if (toolsDropdownBtn) toolsDropdownBtn.nextElementSibling.classList.remove('active');
+                menu.classList.toggle('active');
+            });
+        }
+
+        if (toolsDropdownBtn) {
+            toolsDropdownBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const menu = toolsDropdownBtn.nextElementSibling;
+                if (navDropdownBtn) navDropdownBtn.nextElementSibling.classList.remove('active');
+                menu.classList.toggle('active');
+            });
+        }
+
+        document.addEventListener('click', () => {
+            document.querySelectorAll('.dropdown-menu').forEach(menu => menu.classList.remove('active'));
         });
     </script>
 </body>

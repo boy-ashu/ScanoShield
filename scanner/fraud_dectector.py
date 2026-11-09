@@ -5,7 +5,8 @@ import whois
 from urllib.parse import urlparse
 from datetime import datetime
 from .models import ReportedSpamNumber
-
+import ssl
+import socket
 try:
     from pyzbar.pyzbar import decode
     PYZBAR_AVAILABLE = True
@@ -102,7 +103,6 @@ def _build_result(score, reasons, sections=None, metadata=None):
 # ══════════════════════════════════════════════════════════════════
 #  URL Scanner
 # ══════════════════════════════════════════════════════════════════
-
 def scan_url(url):
     score    = 0
     reasons  = []
@@ -114,105 +114,81 @@ def scan_url(url):
 
     url = url.strip()
 
-    # Prepend scheme if missing so urlparse(url).netloc functions correctly
+    # Prepend scheme if missing so urlparse and network checks function correctly
     if not url.startswith("http://") and not url.startswith("https://"):
         formatted_url = "https://" + url
     else:
         formatted_url = url
 
-    # ── Section 1 : Protocol & structure ──────────────────────────
+    parsed_url = urlparse(formatted_url)
+    domain = parsed_url.netloc.lower()
+    metadata["Domain"] = domain
+
+    # ── Section 1 : Protocol & SSL Check ──────────────────────────
     proto_items = []
-    if not url.startswith("https://"):
-        score += 15
-        proto_items.append("❌  No HTTPS — data transmitted over this link is NOT encrypted. "
-                           "Any credentials or payment details you enter can be intercepted "
-                           "by a third party (man-in-the-middle attack).")
-    else:
-        proto_items.append("✅  HTTPS present — connection is encrypted.")
-
-    if len(url) > 75:
-        score += 10
-        proto_items.append(f"⚠️   Unusually long URL ({len(url)} characters). Fraudsters often "
-                           "pad URLs to hide the real destination or obfuscate phishing domains.")
-
-    ip_pattern = re.compile(r"https?://(\d{1,3}\.){3}\d{1,3}")
-    if ip_pattern.match(formatted_url):
+    # FIXED: Check formatted_url instead of raw url input
+    if not formatted_url.startswith("https://"):
         score += 20
-        proto_items.append("🚨  URL uses a raw IP address instead of a domain name. "
-                           "Legitimate services almost never do this — it is a strong "
-                           "indicator of a phishing or malware distribution site.")
-
-    try:
-        domain = urlparse(formatted_url).netloc
-        parts  = domain.split(".")
-        metadata["Domain"] = domain
-        if len(parts) > 4:
-            score += 10
-            proto_items.append(f"⚠️️   Excessive subdomain depth ({len(parts)} levels: {domain}). "
-                               "Scammers add fake brand names as subdomains to trick users "
-                               "(e.g. secure.paypal.login.evil.com).")
-    except Exception:
-        pass
-
-    sections.append({"title": "Protocol & URL Structure", "items": proto_items, "severity": "info"})
-
-    # ── Section 2 : Keyword analysis ──────────────────────────────
-    suspicious_words = [
-        "login", "verify", "bank", "wallet", "secure",
-        "otp", "gift", "reward", "free", "lucky", "prize",
-        "click", "confirm", "update", "account", "password"
-    ]
-    kw_hits = [w for w in suspicious_words if w in url.lower()]
-    kw_items = []
-    if kw_hits:
-        for w in kw_hits:
-            score += 5
-        kw_items.append(f"⚠️   {len(kw_hits)} suspicious keyword(s) found in URL: "
-                        f"{', '.join(repr(w) for w in kw_hits)}.")
-        kw_items.append("     These words are commonly used in phishing URLs to create "
-                        "urgency or mimic legitimate banking / e-commerce pages.")
+        proto_items.append("❌ No HTTPS — Connection is unencrypted. Data sent here can be intercepted.")
     else:
-        kw_items.append("✅  No suspicious keywords found in URL path.")
-    sections.append({"title": "Keyword Analysis", "items": kw_items, "severity": "warning" if kw_hits else "ok"})
+        proto_items.append("✅ HTTPS protocol present.")
+        # Check SSL certificate validity details
+        try:
+            context = ssl.create_default_context()
+            with socket.create_connection((domain, 443), timeout=3) as sock:
+                with context.wrap_socket(sock, server_hostname=domain) as ssock:
+                    cert = ssock.getpeercert()
+                    issuer = dict(x[0] for x in cert.get('issuer', []))
+                    metadata["SSL Issuer"] = issuer.get('organizationName', 'Unknown')
+                    proto_items.append(f"✅ Valid SSL Certificate issued by: {metadata['SSL Issuer']}")
+        except Exception:
+            score += 15
+            proto_items.append("⚠️ SSL Certificate verification failed or connection timed out.")
 
-    # ── Section 3 : Domain age (WHOIS) ────────────────────────────
+    sections.append({"title": "Protocol & SSL Security", "items": proto_items, "severity": "info"})
+
+    # ── Section 2 : Typosquatting & Brand Impersonation ───────────
+    typo_items = []
+    major_brands = ["google", "paypal", "apple", "amazon", "netflix", "microsoft", "facebook", "instagram"]
+    for brand in major_brands:
+        if brand in domain and domain != f"{brand}.com" and not domain.endswith(f".{brand}.com"):
+            score += 35
+            typo_items.append(f"🚨 Typosquatting Alert: Domain mimics '{brand}' but belongs to a different root address ({domain}).")
+            break
+
+    # Lookalike character detection (homoglyph check)
+    if any(char in domain for char in ['0', '1', '3', '5']) and any(brand in domain for brand in major_brands):
+        score += 25
+        typo_items.append("⚠️ Potential Lookalike/Homoglyph substitution detected (using numbers instead of letters).")
+
+    if not typo_items:
+        typo_items.append("✅ No popular brand typosquatting or homoglyphs detected.")
+    sections.append({"title": "Brand Impersonation & Typosquatting", "items": typo_items, "severity": "warning" if score > 0 else "ok"})
+
+    # ── Section 3 : WHOIS Domain Age Check ────────────────────────
     whois_items = []
     try:
-        domain = urlparse(formatted_url).netloc
-        info   = whois.whois(domain)
+        info = whois.whois(domain)
         creation = info.creation_date
         if isinstance(creation, list):
             creation = creation[0]
         if creation:
             age_days = (datetime.now() - creation).days
-            age_str  = f"{age_days} days ({age_days // 30} months)"
-            metadata["Domain Age"] = age_str
-            metadata["Registered"] = str(creation)[:10]
-            if info.registrar:
-                metadata["Registrar"] = info.registrar
+            metadata["Domain Age"] = f"{age_days} days"
             if age_days < 30:
-                score += 35
-                whois_items.append(f"🚨  Domain registered only {age_days} day(s) ago. "
-                                   "Scam domains are almost always brand-new. "
-                                   "This is an extremely high-risk signal.")
+                score += 40
+                whois_items.append(f"🚨 Critical Risk: Domain was registered only {age_days} days ago!")
             elif age_days < 180:
-                score += 25
-                whois_items.append(f"⚠️   Domain is only {age_str} old. "
-                                   "Fraudulent sites are typically created days or weeks "
-                                   "before a scam campaign. Treat with caution.")
+                score += 20
+                whois_items.append(f"⚠️ Warning: Domain is relatively new ({age_days} days old).")
             else:
-                whois_items.append(f"✅  Domain age is {age_str} — established domain, lower risk.")
-        else:
-            whois_items.append("⚠️   WHOIS returned no creation date — domain age unverifiable.")
+                whois_items.append(f"✅ Established domain age ({age_days} days old).")
     except Exception:
-        whois_items.append("ℹ️️   Could not perform WHOIS lookup (network issue or private registration). "
-                           "Domain age could not be verified.")
-    sections.append({"title": "Domain Age & WHOIS", "items": whois_items, "severity": "info"})
+        whois_items.append("ℹ️ WHOIS data lookup unavailable or privacy-protected.")
+    sections.append({"title": "Domain Age & Registrar", "items": whois_items, "severity": "info"})
 
     reasons = [item for s in sections for item in s["items"]]
     return _build_result(score, reasons, sections, metadata)
-
-
 # ══════════════════════════════════════════════════════════════════
 #  Phone Number Scanner
 # ══════════════════════════════════════════════════════════════════
@@ -252,7 +228,25 @@ KNOWN_SPAM_DATABASE = {
     "+919876543210": "Reported Financial Fraud / KYC Scam Number",
     "+18005550199":  "Known Robocall / Phishing Line",
 }
-
+def check_line_type(cleaned_number):
+    """Detects if a number is Mobile, Landline, or VoIP/Virtual."""
+    try:
+        parsed = phonenumbers.parse(cleaned_number)
+        line_type = number_type(parsed)
+        
+        if line_type == phonenumbers.PhoneNumberType.VOIP:
+            return "VOIP", 40, "🚨 VOIP / Virtual Number: Scammers heavily use internet-based virtual numbers to hide their identity."
+        elif line_type in (phonenumbers.PhoneNumberType.MOBILE, phonenumbers.PhoneNumberType.FIXED_LINE_OR_MOBILE):
+            return "MOBILE", 0, "✅ Standard mobile or fixed-line carrier."
+        elif line_type == phonenumbers.PhoneNumberType.FIXED_LINE:
+            return "FIXED_LINE", 0, "✅ Standard fixed-line telephone number."
+        elif line_type == phonenumbers.PhoneNumberType.PAGER:
+            return "PAGER", 20, "⚠️ Pager number detected."
+        else:
+            return "OTHER", 15, "⚠️ Non-standard or premium-rate line type detected."
+    except Exception:
+        return "UNKNOWN", 10, "ℹ️ Could not verify carrier line type."
+        
 def scan_phone(number):
     score    = 0
     reasons  = []
@@ -262,57 +256,100 @@ def scan_phone(number):
     if not number:
         return _build_result(0, ["No phone number provided"])
 
-    cleaned     = re.sub(r"[\s\-\.\(\)]", "", number)
+    cleaned = re.sub(r"[\s\-\.\(\)]", "", number)
     
     # Auto-normalize standard 10-digit Indian numbers
     if not cleaned.startswith("+") and len(cleaned) == 10 and cleaned.startswith(("6", "7", "8", "9")):
         cleaned = "+91" + cleaned
         
     digits_only = cleaned.lstrip("+")
-    metadata["Input"]          = number
-    metadata["Cleaned"]        = cleaned
-    metadata["Digit Count"]    = str(len(digits_only))
+    metadata["Input"]       = number
+    metadata["Cleaned"]     = cleaned
+    metadata["Digit Count"] = str(len(digits_only))
 
-    # ── Section 1 : Format Validation ─────────────────────────────
+    # ── Section 1 : Format & Syntax Validation ────────────────────
     fmt_items = []
     if not re.match(r"^\+?\d+$", cleaned):
         score += 30
-        fmt_items.append("🚨  Number contains non-numeric characters after cleaning.")
+        fmt_items.append("🚨 Number contains invalid non-numeric characters after cleaning.")
     else:
-        fmt_items.append("✅  Number contains only valid numeric characters.")
+        fmt_items.append("✅ Number contains valid numeric characters.")
 
     if not (7 <= len(digits_only) <= 15):
         score += 25
-        fmt_items.append(f"🚨  Digit count ({len(digits_only)}) is outside the valid E.164 range (7–15 digits).")
+        fmt_items.append(f"🚨 Digit count ({len(digits_only)}) is outside the valid E.164 range (7–15 digits).")
     else:
-        fmt_items.append(f"✅  Digit count ({len(digits_only)}) is within the valid E.164 range.")
+        fmt_items.append(f"✅ Digit count ({len(digits_only)}) is within valid E.164 specifications.")
 
     sections.append({"title": "Format Validation", "items": fmt_items, "severity": "info"})
 
-    # ── Section 2 : Local Blacklist & Commercial Check ────────────
+    # ── Section 2 : Carrier & Line Type Analysis ───────────────────
+    line_type, line_score, line_msg = check_line_type(cleaned)
+    score += line_score
+    metadata["Line Type"] = line_type
+    
+    try:
+        parsed_num = phonenumbers.parse(cleaned)
+        network_carrier = carrier.name_for_number(parsed_num, "en")
+        if network_carrier:
+            metadata["Carrier Network"] = network_carrier
+    except Exception:
+        pass
+
+    carrier_items = [line_msg]
+    sections.append({
+        "title": "Carrier & Line Type Verification",
+        "items": carrier_items,
+        "severity": "critical" if line_type == "VOIP" else "ok"
+    })
+
+    # ── Section 3 : Local Blacklist & Commercial Check ────────────
     spam_items = []
     if cleaned in KNOWN_SPAM_DATABASE or number.strip() in KNOWN_SPAM_DATABASE:
         score += 50
         desc = KNOWN_SPAM_DATABASE.get(cleaned, KNOWN_SPAM_DATABASE.get(number.strip()))
-        spam_items.append(f"🚨  SPAM BLACKLIST ALERT: Number is flagged as '{desc}'.")
+        spam_items.append(f"🚨 SPAM BLACKLIST ALERT: Number is flagged as '{desc}'.")
     elif cleaned.startswith("+91140") or cleaned.startswith("140"):
         score += 30
-        spam_items.append("⚠️   COMMERCIAL TELEMARKETER: Number begins with a commercial telemarketing prefix (140 series).")
+        spam_items.append("⚠️ COMMERCIAL TELEMARKETER: Number begins with a commercial telemarketing prefix (140 series).")
     elif cleaned.startswith("+91160") or cleaned.startswith("160"):
         score += 25
-        spam_items.append("⚠️   BULK GATEWAY / ROBOCALL: Number uses a bulk communication gateway prefix.")
+        spam_items.append("⚠️ BULK GATEWAY / ROBOCALL: Number uses a bulk communication gateway prefix.")
     else:
-        spam_items.append("✅  Number is not present in the local spam blacklist or commercial ranges.")
+        spam_items.append("✅ Number is not listed in local static blocklists.")
 
-    sections.append({"title": "Spam & Telemarketer Check", "items": spam_items, "severity": "warning" if score > 0 else "ok"})
+    sections.append({
+        "title": "Local Blocklist Check",
+        "items": spam_items,
+        "severity": "warning" if score > 30 else "ok"
+    })
 
-    # ── Section 3 : Heuristic & Fraud Call Pattern Analysis ───────
+    # ── Section 4 : Live Threat Intelligence Query (For Random Numbers) ───
+    live_items = []
+    threat_data = query_live_threat_api(cleaned)
+    
+    if threat_data.get("is_spam"):
+        api_risk = threat_data.get("risk_score", 40)
+        score += api_risk
+        live_items.append(f"🚨 LIVE THREAT INTEL ALERT: Flagged by {threat_data.get('source')} — {threat_data.get('description')}")
+        metadata["Threat Source"] = threat_data.get("source")
+    else:
+        live_items.append(f"✅ Live lookup ({threat_data.get('source')}): No active abuse reports found for this random number.")
+
+    sections.append({
+        "title": "Live Threat Intelligence Feed",
+        "items": live_items,
+        "severity": "critical" if threat_data.get("is_spam") else "ok"
+    })
+
+    # ── Section 5 : Heuristic & Pattern Analysis for Unknowns ─────
     fraud_items = []
     scam_prefixes = {
         "+92":  "Pakistan — frequently used in impersonation and lottery scams",
         "+237": "Cameroon — associated with advance-fee fraud",
         "+234": "Nigeria — well-known origin of 419 advance-fee scams",
         "+256": "Uganda — linked to international phone scams",
+        "+371": "Latvia — associated with premium-rate wangiri call traps",
     }
     
     hit_prefix = None
@@ -320,114 +357,296 @@ def scan_phone(number):
         if cleaned.startswith(prefix):
             score += 35
             hit_prefix = prefix
-            fraud_items.append(f"🚨  HIGH-RISK ORIGIN: Number begins with international scam-prone prefix '{prefix}' ({explanation}).")
+            fraud_items.append(f"🚨 HIGH-RISK ORIGIN: Number begins with international scam-prone prefix '{prefix}' ({explanation}).")
             break
             
     if not hit_prefix:
-        fraud_items.append("✅  Country code origin is standard with no regional risk flags.")
+        fraud_items.append("✅ Country code origin is standard with no regional risk flags.")
 
     if re.match(r"^(\d)\1{6,}$", digits_only):
         score += 25
-        fraud_items.append("🚨  SPOOFED / FAKE NUMBER: Number is composed of a single repeated digit.")
+        fraud_items.append("🚨 SPOOFED / FAKE NUMBER: Number consists of a single repeated digit pattern.")
     elif digits_only in "01234567890123456789" or digits_only in "98765432109876543210":
         score += 20
-        fraud_items.append("⚠️   SEQUENTIAL PATTERN: Number follows a sequential digit pattern.")
+        fraud_items.append("⚠️ SEQUENTIAL PATTERN: Number follows a sequential digit pattern.")
     else:
-        fraud_items.append("✅  No suspicious repeating or sequential digit pattern detected.")
+        fraud_items.append("✅ No suspicious repeating or sequential digit pattern detected.")
 
-    sections.append({"title": "Heuristic Risk Analysis", "items": fraud_items, "severity": "warning" if hit_prefix else "ok"})
+    sections.append({
+        "title": "Heuristic Risk Analysis",
+        "items": fraud_items,
+        "severity": "warning" if hit_prefix else "ok"
+    })
 
     reasons = [item for s in sections for item in s["items"]]
     return _build_result(score, reasons, sections, metadata)
-
 # ══════════════════════════════════════════════════════════════════
 #  Email Scanner
 # ══════════════════════════════════════════════════════════════════
 
-def scan_email(email):
-    score    = 0
-    reasons  = []
+# ══════════════════════════════════════════════════════════════════
+#  Email Content & Header Phishing Scanner
+# ══════════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════════════════════
+#  Email Content & Header Phishing Scanner
+# ══════════════════════════════════════════════════════════════════
+
+def scan_email_content(raw_text):
+    """
+    Parses raw email text (headers + body) to detect spoofing, 
+    authentication failures (SPF/DKIM/DMARC), phishing keywords, 
+    display name mismatch, and malicious embedded links.
+    """
+    score = 0
+    reasons = []
     sections = []
     metadata = {}
 
-    if not email:
-        return _build_result(0, ["No email provided"])
+    if not raw_text or not raw_text.strip():
+        return _build_result(0, ["No email content provided"])
 
-    email = email.strip().lower()
-    metadata["Input"] = email
+    raw_text = raw_text.strip()
+    metadata["Content Length"] = f"{len(raw_text)} characters"
 
-    # ── Section 1 : Format validation ─────────────────────────────
-    fmt_items = []
-    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
-        score += 40
-        fmt_items.append("🚨  The string does not conform to a valid email format (local@domain.tld). "
-                         "It cannot be a genuine email address.")
-        sections.append({"title": "Format Validation", "items": fmt_items, "severity": "critical"})
-        return _build_result(score, fmt_items, sections, metadata)
-
-    local, domain = email.rsplit("@", 1)
-    metadata["Local Part"] = local
-    metadata["Domain"]     = domain
-    fmt_items.append(f"✅  Valid email format detected — local part: '{local}', domain: '{domain}'.")
-    sections.append({"title": "Format Validation", "items": fmt_items, "severity": "ok"})
-
-    # ── Section 2 : Domain reputation ─────────────────────────────
-    domain_items = []
-    disposable_domains = [
-        "mailinator.com", "guerrillamail.com", "tempmail.com",
-        "throwaway.email", "yopmail.com", "sharklasers.com",
-        "trashmail.com", "fakeinbox.com", "maildrop.cc",
-        "dispostable.com", "getairmail.com", "spam4.me"
-    ]
-    if domain in disposable_domains:
-        score += 40
-        domain_items.append(f"🚨  '{domain}' is a known disposable / temporary email service. "
-                            "These inboxes are created anonymously and deleted after use — "
-                            "they are almost exclusively used to bypass verification systems "
-                            "and avoid accountability in fraud.")
+    # Separate headers and body if split by blank line
+    if "\n\n" in raw_text:
+        headers_part, body_part = raw_text.split("\n\n", 1)
+    elif "\r\n\r\n" in raw_text:
+        headers_part, body_part = raw_text.split("\r\n\r\n", 1)
     else:
-        domain_items.append(f"✅  '{domain}' is not on the known disposable-domain blacklist.")
+        headers_part = raw_text
+        body_part = ""
 
-    lookalike_pattern = re.compile(r"(g[o0]{2}gle|paypa[l1]|arnazon|micros[o0]ft|y[a@]hoo|app[l1]e)")
-    if lookalike_pattern.search(domain):
-        score += 35
-        domain_items.append(f"🚨  Domain '{domain}' appears to impersonate a well-known brand using "
-                            "lookalike characters (e.g. 'paypa1' instead of 'paypal'). "
-                            "This is a textbook phishing technique.")
-    sections.append({"title": "Domain Reputation", "items": domain_items,
-                     "severity": "critical" if score >= 40 else "ok"})
+    metadata["Has Headers"] = "Yes" if "\n" in headers_part and ":" in headers_part else "No / Body Only"
 
-    # ── Section 3 : Local-part analysis ───────────────────────────
-    local_items = []
-    suspicious_local = [
-        "verify", "secure", "login", "bank", "otp", "reward",
-        "prize", "winner", "free", "gift", "admin", "support",
-        "noreply", "no-reply", "helpdesk", "service", "team"
+    # ── Section 1 : Authentication & Header Analysis ──────────────
+    auth_items = []
+    headers_lower = headers_part.lower()
+
+    # SPF Check
+    if "received-spf" in headers_lower:
+        if "fail" in headers_lower or "softfail" in headers_lower:
+            score += 35
+            auth_items.append("❌ SPF Authentication Failed / Softfail: Sending IP is not authorized by domain DNS records.")
+        else:
+            auth_items.append("✅ SPF Authentication Passed.")
+    else:
+        auth_items.append("ℹ️ SPF headers not found or unverified.")
+
+    # DKIM Check
+    if "dkim-signature" in headers_lower or "dkim=" in headers_lower:
+        if "fail" in headers_lower:
+            score += 35
+            auth_items.append("❌ DKIM Signature Verification Failed: Email body or headers were tampered with.")
+        else:
+            auth_items.append("✅ DKIM Signature detected and valid.")
+    else:
+        score += 10
+        auth_items.append("⚠️ Missing DKIM Signature: Legitimate corporate emails almost always include DKIM.")
+
+    # DMARC Check
+    if "dmarc=" in headers_lower:
+        if "fail" in headers_lower:
+            score += 40
+            auth_items.append("🚨 DMARC Policy Failure: Domain authentication policy failed.")
+        else:
+            auth_items.append("✅ DMARC alignment verified.")
+    else:
+        auth_items.append("ℹ️ DMARC record header not explicitly present.")
+
+    # From vs Return-Path mismatch check
+    from_match = re.search(r"^from:\s*(?:[^<]+<)?([^>\s]+)>?", headers_part, re.IGNORECASE | re.MULTILINE)
+    return_path_match = re.search(r"^return-path:\s*(?:[^<]+<)?([^>\s]+)>?", headers_part, re.IGNORECASE | re.MULTILINE)
+
+    if from_match and return_path_match:
+        from_domain = from_match.group(1).split("@")[-1].lower()
+        return_domain = return_path_match.group(1).split("@")[-1].lower()
+        metadata["From Domain"] = from_domain
+        metadata["Return-Path Domain"] = return_domain
+        if from_domain != return_domain:
+            score += 30
+            auth_items.append(f"🚨 Envelope Sender Mismatch: Display 'From' domain ({from_domain}) differs from 'Return-Path' domain ({return_domain}). Classic spoofing indicator.")
+        else:
+            auth_items.append("✅ 'From' and 'Return-Path' domains match.")
+
+    if not auth_items:
+        auth_items.append("ℹ️ Insufficient header data for full cryptographic authentication checks.")
+
+    sections.append({"title": "Header & Authentication Analysis", "items": auth_items, "severity": "warning" if score > 0 else "info"})
+
+    # ── Section 2 : Phishing & Social Engineering Heuristics ──────
+    heuristic_items = []
+    body_lower = body_part.lower()
+
+    urgency_keywords = [
+        "urgent", "immediate action", "suspend", "locked", "expire", 
+        "verify your account", "update billing", "unauthorized access", 
+        "security alert", "click here", "act now", "reset password"
     ]
-    kw_hits = [w for w in suspicious_local if w in local]
-    if kw_hits:
-        for _ in kw_hits:
-            score += 10
-        local_items.append(f"⚠️   Suspicious keyword(s) in local part: {', '.join(repr(w) for w in kw_hits)}. "
-                           "Scammers craft addresses like 'support@...' or 'verify@...' to appear "
-                           "as official notifications from banks or services.")
+    urgency_hits = [kw for kw in urgency_keywords if kw in body_lower or kw in headers_lower]
+    if urgency_hits:
+        score += len(urgency_hits) * 8
+        heuristic_items.append(f"⚠️ Urgency / Coercion Triggers Detected: {', '.join(repr(w) for w in urgency_hits)}. Phishing emails rely on panic and time pressure.")
+    else:
+        heuristic_items.append("✅ No high-pressure urgency keywords detected.")
 
-    num_count = len(re.findall(r"\d", local))
-    metadata["Digits in Local"] = str(num_count)
-    if num_count >= 6:
+    financial_keywords = ["wire transfer", "bitcoin", "crypto", "gift card", "invoice attached", "tax refund", "bank details"]
+    fin_hits = [kw for kw in financial_keywords if kw in body_lower]
+    if fin_hits:
+        score += len(fin_hits) * 12
+        heuristic_items.append(f"🚨 Financial Fraud Keywords Found: {', '.join(repr(w) for w in fin_hits)}. Common in Business Email Compromise (BEC).")
+
+    sections.append({"title": "Content & Heuristic Analysis", "items": heuristic_items, "severity": "warning" if urgency_hits or fin_hits else "ok"})
+
+    # ── Section 3 : Hyperlink Inspection ──────────────────────────
+    link_items = []
+    urls_found = re.findall(r'https?://[^\s<>"]+|www\.[^\s<>"]+', raw_text)
+    metadata["Embedded Links"] = str(len(urls_found))
+
+    if urls_found:
+        link_items.append(f"ℹ️ Found {len(urls_found)} embedded URL(s) in email content.")
+        for u in urls_found[:5]:
+            parsed_u = urlparse(u if u.startswith("http") else "https://" + u)
+            domain_u = parsed_u.netloc.lower()
+            if any(b in domain_u for b in ["bit.ly", "tinyurl", "t.co", "redirect", "token", "auth-"]):
+                score += 25
+                link_items.append(f"🚨 Suspicious / Shortened Link in Email: {u}")
+            else:
+                link_items.append(f"  · URL: {u} (Domain: {domain_u})")
+    else:
+        link_items.append("✅ No hyperlinks found in the email content.")
+
+    sections.append({"title": "Hyperlink Security Inspection", "items": link_items, "severity": "warning" if len(urls_found) > 0 else "ok"})
+
+    reasons = [item for s in sections for item in s["items"]]
+    return _build_result(score, reasons, sections, metadata)
+
+def scan_email_content(raw_text):
+    """
+    Parses raw email text (headers + body) to detect spoofing, 
+    authentication failures (SPF/DKIM/DMARC), phishing keywords, 
+    display name mismatch, and malicious embedded links.
+    """
+    score = 0
+    reasons = []
+    sections = []
+    metadata = {}
+
+    if not raw_text or not raw_text.strip():
+        return _build_result(0, ["No email content provided"])
+
+    raw_text = raw_text.strip()
+    metadata["Content Length"] = f"{len(raw_text)} characters"
+
+    # Separate headers and body if split by blank line
+    if "\n\n" in raw_text:
+        headers_part, body_part = raw_text.split("\n\n", 1)
+    elif "\r\n\r\n" in raw_text:
+        headers_part, body_part = raw_text.split("\r\n\r\n", 1)
+    else:
+        headers_part = raw_text
+        body_part = ""
+
+    metadata["Has Headers"] = "Yes" if "\n" in headers_part and ":" in headers_part else "No / Body Only"
+
+    # ── Section 1 : Authentication & Header Analysis ──────────────
+    auth_items = []
+    headers_lower = headers_part.lower()
+
+    # SPF Check
+    if "received-spf" in headers_lower:
+        if "fail" in headers_lower or "softfail" in headers_lower:
+            score += 35
+            auth_items.append("❌ SPF Authentication Failed / Softfail: Sending IP is not authorized by domain DNS records.")
+        else:
+            auth_items.append("✅ SPF Authentication Passed.")
+    else:
+        auth_items.append("ℹ️ SPF headers not found or unverified.")
+
+    # DKIM Check
+    if "dkim-signature" in headers_lower or "dkim=" in headers_lower:
+        if "fail" in headers_lower:
+            score += 35
+            auth_items.append("❌ DKIM Signature Verification Failed: Email body or headers were tampered with.")
+        else:
+            auth_items.append("✅ DKIM Signature detected and valid.")
+    else:
         score += 10
-        local_items.append(f"⚠️   Local part contains {num_count} digits. Auto-generated scam addresses "
-                           "commonly contain long random digit strings (e.g. support48392017@...).")
+        auth_items.append("⚠️ Missing DKIM Signature: Legitimate corporate emails almost always include DKIM.")
 
-    if len(local) <= 2:
-        score += 10
-        local_items.append(f"⚠️   Local part is very short ({len(local)} character(s)). "
-                           "Extremely short local parts are unusual for legitimate accounts.")
+    # DMARC Check
+    if "dmarc=" in headers_lower:
+        if "fail" in headers_lower:
+            score += 40
+            auth_items.append("🚨 DMARC Policy Failure: Domain authentication policy failed.")
+        else:
+            auth_items.append("✅ DMARC alignment verified.")
+    else:
+        auth_items.append("ℹ️ DMARC record header not explicitly present.")
 
-    if not local_items:
-        local_items.append("✅  No suspicious patterns detected in the local part of the address.")
+    # From vs Return-Path mismatch check
+    from_match = re.search(r"^from:\s*(?:[^<]+<)?([^>\s]+)>?", headers_part, re.IGNORECASE | re.MULTILINE)
+    return_path_match = re.search(r"^return-path:\s*(?:[^<]+<)?([^>\s]+)>?", headers_part, re.IGNORECASE | re.MULTILINE)
 
-    sections.append({"title": "Local-Part Analysis", "items": local_items, "severity": "warning" if kw_hits else "ok"})
+    if from_match and return_path_match:
+        from_domain = from_match.group(1).split("@")[-1].lower()
+        return_domain = return_path_match.group(1).split("@")[-1].lower()
+        metadata["From Domain"] = from_domain
+        metadata["Return-Path Domain"] = return_domain
+        if from_domain != return_domain:
+            score += 30
+            auth_items.append(f"🚨 Envelope Sender Mismatch: Display 'From' domain ({from_domain}) differs from 'Return-Path' domain ({return_domain}). Classic spoofing indicator.")
+        else:
+            auth_items.append("✅ 'From' and 'Return-Path' domains match.")
+
+    if not auth_items:
+        auth_items.append("ℹ️ Insufficient header data for full cryptographic authentication checks.")
+
+    sections.append({"title": "Header & Authentication Analysis", "items": auth_items, "severity": "warning" if score > 0 else "info"})
+
+    # ── Section 2 : Phishing & Social Engineering Heuristics ──────
+    heuristic_items = []
+    body_lower = body_part.lower()
+
+    urgency_keywords = [
+        "urgent", "immediate action", "suspend", "locked", "expire", 
+        "verify your account", "update billing", "unauthorized access", 
+        "security alert", "click here", "act now", "reset password"
+    ]
+    urgency_hits = [kw for kw in urgency_keywords if kw in body_lower or kw in headers_lower]
+    if urgency_hits:
+        score += len(urgency_hits) * 8
+        heuristic_items.append(f"⚠️ Urgency / Coercion Triggers Detected: {', '.join(repr(w) for w in urgency_hits)}. Phishing emails rely on panic and time pressure.")
+    else:
+        heuristic_items.append("✅ No high-pressure urgency keywords detected.")
+
+    financial_keywords = ["wire transfer", "bitcoin", "crypto", "gift card", "invoice attached", "tax refund", "bank details"]
+    fin_hits = [kw for kw in financial_keywords if kw in body_lower]
+    if fin_hits:
+        score += len(fin_hits) * 12
+        heuristic_items.append(f"🚨 Financial Fraud Keywords Found: {', '.join(repr(w) for w in fin_hits)}. Common in Business Email Compromise (BEC).")
+
+    sections.append({"title": "Content & Heuristic Analysis", "items": heuristic_items, "severity": "warning" if urgency_hits or fin_hits else "ok"})
+
+    # ── Section 3 : Hyperlink Inspection ──────────────────────────
+    link_items = []
+    urls_found = re.findall(r'https?://[^\s<>"]+|www\.[^\s<>"]+', raw_text)
+    metadata["Embedded Links"] = str(len(urls_found))
+
+    if urls_found:
+        link_items.append(f"ℹ️ Found {len(urls_found)} embedded URL(s) in email content.")
+        for u in urls_found[:5]:
+            parsed_u = urlparse(u if u.startswith("http") else "https://" + u)
+            domain_u = parsed_u.netloc.lower()
+            if any(b in domain_u for b in ["bit.ly", "tinyurl", "t.co", "redirect", "token", "auth-"]):
+                score += 25
+                link_items.append(f"🚨 Suspicious / Shortened Link in Email: {u}")
+            else:
+                link_items.append(f"  · URL: {u} (Domain: {domain_u})")
+    else:
+        link_items.append("✅ No hyperlinks found in the email content.")
+
+    sections.append({"title": "Hyperlink Security Inspection", "items": link_items, "severity": "warning" if len(urls_found) > 0 else "ok"})
 
     reasons = [item for s in sections for item in s["items"]]
     return _build_result(score, reasons, sections, metadata)
@@ -609,7 +828,7 @@ def scan_qr(image_path):
     elif re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", decoded_text):
         content_type = "Email Address"
         id_items.append(f"ℹ️   QR code encodes an email address: {decoded_text}")
-        sub_result = scan_email(decoded_text)
+        sub_result = scan_email_content(decoded_text)
 
     elif re.match(r"^\+?\d[\d\s\-]{5,}$", decoded_text):
         content_type = "Phone Number"
@@ -1205,7 +1424,7 @@ def print_result(label, result):
 MENU = {
     "1": ("URL",                  scan_url,    "Enter URL (e.g. https://example.com): ",         False),
     "2": ("Phone Number",         scan_phone,  "Enter phone number (e.g. +919876543210): ",       False),
-    "3": ("Email Address",        scan_email,  "Enter email address: ",                           False),
+    "3": ("Email Address",        scan_email_content,  "Enter email address: ",                           False),
     "4": ("UPI ID",               scan_upi,    "Enter UPI ID (e.g. name@okaxis): ",               False),
     "5": ("QR Code (image file)", scan_qr,     "Enter path to QR code image (e.g. qr.png): ",    False),
     "6": ("Social Media Profile", scan_social, "Enter username or profile URL (e.g. @user): ",   False),
@@ -1239,7 +1458,7 @@ if __name__ == "__main__":
         scanners_map = {
             "url":   scan_url,
             "phone": scan_phone,
-            "email": scan_email,
+            "email": scan_email_content,
             "upi":   scan_upi,
         }
         if detected == "unknown":

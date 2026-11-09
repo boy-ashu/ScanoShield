@@ -32,7 +32,7 @@ from .password_utils import ProfessionalPasswordToolkit
 from .fraud_dectector import (
     scan_url,
     scan_phone,
-    scan_email,
+    scan_email_content,
     scan_upi,
     scan_qr,
     scan_social,
@@ -426,6 +426,47 @@ def cyber_news_page(request):
     }
     return render(request, 'scanner/cyber_news.html', context)
 
+def fraud_scan_api(request):
+    if request.method != "POST":
+        return JsonResponse({"error": "Method not allowed"}, status=405)
+        
+    choice = request.POST.get('choice', '8').strip()
+    value = request.POST.get('value', '').strip()
+    
+    SCAN_MAPPING = {
+        "1": scan_url,
+        "2": scan_phone,
+        "3": scan_email_content,
+        "4": scan_upi,
+        "5": scan_qr,
+        "6": scan_social,
+        
+    }
+
+    if choice == "8":
+        detected = detect_input_type(value)
+        if detected == "url":
+            choice = "1"
+        elif detected == "phone":
+            choice = "2"
+        elif detected == "email":
+            choice = "3"
+        elif detected == "upi":
+            choice = "4"
+        else:
+            choice = "1" 
+
+    # File processing...
+    if choice in ["5", "7"] or request.FILES.get('file'):
+        # ... (keep existing file handling)
+        pass
+
+    scanner_func = SCAN_MAPPING.get(choice)
+    if not scanner_func:
+        return JsonResponse(_build_result(40, ["Invalid analysis profile code selected."]), status=400)
+        
+    result = scanner_func(value)
+    return JsonResponse(result)
 
 def execute_scan(request):
     if request.method == "POST":
@@ -454,7 +495,7 @@ def fraud_scan_api(request):
     SCAN_MAPPING = {
         "1": scan_url,
         "2": scan_phone,
-        "3": scan_email,
+        "3": scan_email_content,
         "4": scan_upi,
         "5": scan_qr,
         "6": scan_social,

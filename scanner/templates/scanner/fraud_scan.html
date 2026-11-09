@@ -13,13 +13,13 @@
     
     <style>
         :root {
-            --bg-dark: #0b0f19;
-            --card-bg: #151c2c;
-            --card-border: #232d42;
-            --accent-blue: #00f2fe;
-            --accent-purple: #4facfe;
-            --text-main: #e2e8f0;
-            --text-muted: #94a3b8;
+            --bg-dark: #0b132b;
+            --card-bg: #1c2541;
+            --card-border: #2a385b;
+            --accent-blue: #3a86ff;      /* Electric Indigo Blue */
+            --accent-purple: #5bc0be;    /* Clean Cyan/Teal */
+            --text-main: #f8fafc;        /* High-contrast bright main text */
+            --text-muted: #cbd5e1;       /* High-contrast bright muted text */
         }
 
         body {
@@ -29,13 +29,26 @@
             min-height: 100vh;
         }
 
+        .text-muted {
+            color: var(--text-muted) !important;
+        }
+
         .mono-font {
             font-family: 'JetBrains Mono', monospace;
         }
 
+        /* Accent Text Helpers */
+        .text-accent {
+            color: var(--accent-blue) !important;
+        }
+
+        .text-accent-secondary {
+            color: var(--accent-purple) !important;
+        }
+
         /* Glassmorphism Navbar */
         .navbar-custom {
-            background: rgba(21, 28, 44, 0.8);
+            background: rgba(28, 37, 65, 0.85);
             backdrop-filter: blur(10px);
             border-bottom: 1px solid var(--card-border);
         }
@@ -64,14 +77,14 @@
         }
 
         .nav-pills-custom .nav-link.active {
-            background: linear-gradient(135deg, var(--accent-purple), var(--accent-blue));
+            background: linear-gradient(135deg, var(--accent-blue), var(--accent-purple));
             color: #fff;
-            box-shadow: 0 4px 15px rgba(0, 242, 254, 0.3);
+            box-shadow: 0 4px 15px rgba(58, 134, 255, 0.3);
         }
 
         /* Form Controls */
         .form-control-cyber {
-            background-color: #0d121d;
+            background-color: #0d1628;
             border: 1px solid var(--card-border);
             color: #fff;
             padding: 12px 16px;
@@ -79,15 +92,15 @@
         }
 
         .form-control-cyber:focus {
-            background-color: #0d121d;
+            background-color: #0d1628;
             border-color: var(--accent-blue);
             color: #fff;
-            box-shadow: 0 0 10px rgba(0, 242, 254, 0.2);
+            box-shadow: 0 0 10px rgba(58, 134, 255, 0.25);
         }
 
         /* Gradient Button */
         .btn-cyber {
-            background: linear-gradient(135deg, var(--accent-purple), var(--accent-blue));
+            background: linear-gradient(135deg, var(--accent-blue), var(--accent-purple));
             border: none;
             color: #fff;
             font-weight: 600;
@@ -98,7 +111,7 @@
 
         .btn-cyber:hover {
             transform: translateY(-2px);
-            box-shadow: 0 6px 20px rgba(0, 242, 254, 0.4);
+            box-shadow: 0 6px 20px rgba(58, 134, 255, 0.4);
             color: #fff;
         }
 
@@ -108,21 +121,27 @@
         .badge-risk-low { background-color: #ffc107; color: #000; }
         .badge-risk-safe { background-color: #198754; color: white; }
 
+        /* Status Badge */
+        .badge-engine {
+            color: var(--accent-purple);
+            border: 1px solid var(--accent-purple);
+        }
+
         /* Progress Bar Styling */
         .progress-cyber {
             height: 10px;
-            background-color: #0d121d;
+            background-color: #0d1628;
             border-radius: 5px;
             overflow: hidden;
         }
 
         /* JSON Output Styling */
         .json-box {
-            background-color: #080b11;
+            background-color: #090e1f;
             border: 1px solid var(--card-border);
             border-radius: 8px;
             padding: 15px;
-            color: #a6accd;
+            color: #e2e8f0;
             max-height: 250px;
             overflow-y: auto;
         }
@@ -147,11 +166,11 @@
     <nav class="navbar navbar-expand-lg navbar-dark navbar-custom sticky-top">
         <div class="container-fluid px-4">
             <a class="navbar-brand d-flex align-items-center gap-2 fw-bold fs-4" href="#">
-                <i class="fa-solid fa-shield-halved text-info"></i>
-                <span class="bg-gradient">Fraud Detector</span>
+                <i class="fa-solid fa-shield-halved text-accent"></i>
+                <span class="bg-gradient text-light">Fraud Detector</span>
             </a>
             <div class="d-flex align-items-center gap-3">
-                <span class="badge bg-outline-info text-info border border-info px-3 py-2 rounded-pill mono-font">
+                <span class="badge badge-engine px-3 py-2 rounded-pill mono-font">
                     <i class="fa-solid fa-signal me-1"></i> Engine Active
                 </span>
             </div>
@@ -162,7 +181,7 @@
         
         <!-- Header Banner -->
         <div class="text-center mb-5">
-            <h1 class="fw-bold display-6 mb-2">Multi-Source Cyber Threat Intelligence</h1>
+            <h1 class="fw-bold display-6 mb-2 text-light">Multi-Source Cyber Threat Intelligence</h1>
             <p class="text-muted col-lg-8 mx-auto">
                 Scan URLs, Emails, Phone Numbers, UPI IDs, QR Codes, and Social Profiles using backend threat heuristics.
             </p>
@@ -248,8 +267,8 @@
                 <div class="tab-pane fade" id="tab-qr" role="tabpanel">
                     <div class="mb-3">
                         <div class="drop-zone" id="qrDropZone">
-                            <i class="fa-solid fa-cloud-arrow-up fs-2 text-info mb-2"></i>
-                            <h6 id="fileSelectText">Drag & Drop QR Code Image or Click to Browse</h6>
+                            <i class="fa-solid fa-cloud-arrow-up fs-2 text-accent mb-2"></i>
+                            <h6 id="fileSelectText" class="text-light">Drag & Drop QR Code Image or Click to Browse</h6>
                             <p class="text-muted small mb-0">Supports PNG, JPG, WEBP</p>
                             <input type="file" id="qrInput" class="d-none" accept="image/*">
                         </div>
@@ -284,8 +303,8 @@
 
         <!-- Loading Indicator -->
         <div class="text-center py-4 d-none" id="loadingState">
-            <div class="spinner-border text-info mb-3" role="status" style="width: 3rem; height: 3rem;"></div>
-            <h5 class="fw-semibold">Executing Heuristic Analysis...</h5>
+            <div class="spinner-border text-accent mb-3" role="status" style="width: 3rem; height: 3rem;"></div>
+            <h5 class="fw-semibold text-light">Executing Heuristic Analysis...</h5>
             <p class="text-muted small">Connecting to ScanoShield API backend</p>
         </div>
 
@@ -303,7 +322,7 @@
                                 <span class="badge px-3 py-2 rounded-pill fs-6" id="riskBadge">SAFE</span>
                             </div>
                             <div class="text-center my-3">
-                                <h1 class="display-2 fw-bold mb-0 mono-font" id="scoreDisplay">0<span class="fs-4 text-muted">/100</span></h1>
+                                <h1 class="display-2 fw-bold mb-0 mono-font text-light" id="scoreDisplay">0<span class="fs-4 text-muted">/100</span></h1>
                                 <p class="text-muted small mt-1">Calculated Risk Score</p>
                             </div>
                         </div>
@@ -322,7 +341,7 @@
                 <!-- Threat Reasons -->
                 <div class="col-lg-8">
                     <div class="cyber-card p-4 h-100">
-                        <h5 class="fw-bold mb-3"><i class="fa-solid fa-triangle-exclamation text-warning me-2"></i>Threat Findings & Reasons</h5>
+                        <h5 class="fw-bold mb-3 text-light"><i class="fa-solid fa-triangle-exclamation text-warning me-2"></i>Threat Findings & Reasons</h5>
                         <ul class="list-group list-group-flush bg-transparent" id="indicatorList">
                         </ul>
                     </div>
@@ -335,7 +354,7 @@
                 <!-- Extracted Metadata -->
                 <div class="col-lg-7">
                     <div class="cyber-card p-4 h-100">
-                        <h5 class="fw-bold mb-3"><i class="fa-solid fa-network-wired text-info me-2"></i>Extracted Target Metadata</h5>
+                        <h5 class="fw-bold mb-3 text-light"><i class="fa-solid fa-network-wired text-accent me-2"></i>Extracted Target Metadata</h5>
                         <div class="table-responsive">
                             <table class="table table-dark table-hover border-secondary align-middle mb-0">
                                 <thead>
@@ -354,7 +373,7 @@
                 <!-- Section Details -->
                 <div class="col-lg-5">
                     <div class="cyber-card p-4 h-100">
-                        <h5 class="fw-bold mb-3"><i class="fa-solid fa-shield text-purple me-2"></i>Audit Sections</h5>
+                        <h5 class="fw-bold mb-3 text-light"><i class="fa-solid fa-shield text-accent-secondary me-2"></i>Audit Sections</h5>
                         <div id="sectionContainer" class="d-flex flex-column gap-3 overflow-auto" style="max-height: 350px;">
                         </div>
                     </div>
@@ -488,13 +507,13 @@
                         <div class="d-flex align-items-start gap-2">
                             <i class="fa-solid fa-circle-exclamation text-warning mt-1"></i>
                             <div>
-                                <span class="small">${reason}</span>
+                                <span class="small text-light">${reason}</span>
                             </div>
                         </div>
                     </li>
                 `).join('');
             } else {
-                indicatorList.innerHTML = `<li class="list-group-item bg-transparent text-muted px-0 py-2">No specific threat flags raised.</li>`;
+                indicatorList.innerHTML = `<li class="list-group-item bg-transparent text-light px-0 py-2">No specific threat flags raised.</li>`;
             }
 
             // Render Metadata Table
@@ -504,7 +523,7 @@
                 tableBody.innerHTML = metaEntries.map(([key, val]) => `
                     <tr>
                         <td class="fw-semibold text-muted">${key}</td>
-                        <td class="mono-font">${val}</td>
+                        <td class="mono-font text-light">${val}</td>
                     </tr>
                 `).join('');
             } else {
@@ -515,9 +534,9 @@
             const sectionContainer = document.getElementById('sectionContainer');
             if (data.sections && data.sections.length > 0) {
                 sectionContainer.innerHTML = data.sections.map(sec => `
-                    <div class="p-3 rounded-3" style="background-color: #0d121d; border-left: 3px solid var(--accent-blue);">
-                        <h6 class="fw-bold mb-2 text-info">${sec.title}</h6>
-                        <ul class="mb-0 ps-3 text-muted small">
+                    <div class="p-3 rounded-3" style="background-color: #0d1628; border-left: 3px solid var(--accent-blue);">
+                        <h6 class="fw-bold mb-2 text-accent-secondary">${sec.title}</h6>
+                        <ul class="mb-0 ps-3 text-light small">
                             ${sec.items.map(item => `<li>${item}</li>`).join('')}
                         </ul>
                     </div>
