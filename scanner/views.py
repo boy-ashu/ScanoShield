@@ -37,6 +37,7 @@ from .fraud_dectector import (
     scan_qr,
     scan_social,
     scan_photo,
+    detect_input_type,
     _build_result
 )
 
@@ -458,7 +459,25 @@ def fraud_scan_api(request):
 
     # File processing...
     if choice in ["5", "7"] or request.FILES.get('file'):
-        # ... (keep existing file handling)
+        uploaded_file = request.FILES.get('file')
+        if not uploaded_file:
+            return JsonResponse(_build_result(40, ["Scanning failed: No image file uploaded."]), status=400)
+        
+        suffix = os.path.splitext(uploaded_file.name)[1]
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            for chunk in uploaded_file.chunks():
+                tmp.write(chunk)
+            tmp_path = tmp.name
+        
+        try:
+            if choice == "5":
+                result = scan_qr(tmp_path)
+            else:
+                result = scan_photo(tmp_path)
+            return JsonResponse(result)
+        finally:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
         pass
 
     scanner_func = SCAN_MAPPING.get(choice)

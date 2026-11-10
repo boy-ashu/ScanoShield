@@ -7,6 +7,7 @@ from datetime import datetime
 from .models import ReportedSpamNumber
 import ssl
 import socket
+import numpy as np
 try:
     from pyzbar.pyzbar import decode
     PYZBAR_AVAILABLE = True
@@ -103,96 +104,212 @@ def _build_result(score, reasons, sections=None, metadata=None):
 # ══════════════════════════════════════════════════════════════════
 #  URL Scanner
 # ══════════════════════════════════════════════════════════════════
-def scan_url(url):
+def scan_url(image_path):
     score    = 0
     reasons  = []
     sections = []
     metadata = {}
 
-    if not url:
-        return _build_result(0, ["No URL provided"])
+    if not image_path or not os.path.exists(image_path):
+        return _build_result(0, ["Image file not found"])
 
-    url = url.strip()
+    decoded_text = None
+    decode_method = None
 
-    # Prepend scheme if missing so urlparse and network checks function correctly
-    if not url.startswith("http://") and not url.startswith("https://"):
-        formatted_url = "https://" + url
-    else:
-        formatted_url = url
-
-    parsed_url = urlparse(formatted_url)
-    domain = parsed_url.netloc.lower()
-    metadata["Domain"] = domain
-
-    # ── Section 1 : Protocol & SSL Check ──────────────────────────
-    proto_items = []
-    # FIXED: Check formatted_url instead of raw url input
-    if not formatted_url.startswith("https://"):
-        score += 20
-        proto_items.append("❌ No HTTPS — Connection is unencrypted. Data sent here can be intercepted.")
-    else:
-        proto_items.append("✅ HTTPS protocol present.")
-        # Check SSL certificate validity details
+    if OPENCV_AVAILABLE:
         try:
-            context = ssl.create_default_context()
-            with socket.create_connection((domain, 443), timeout=3) as sock:
-                with context.wrap_socket(sock, server_hostname=domain) as ssock:
-                    cert = ssock.getpeercert()
-                    issuer = dict(x[0] for x in cert.get('issuer', []))
-                    metadata["SSL Issuer"] = issuer.get('organizationName', 'Unknown')
-                    proto_items.append(f"✅ Valid SSL Certificate issued by: {metadata['SSL Issuer']}")
+            img = cv2.imread(image_path)
+            if img is not None:
+                detector = cv2.QRCodeDetector()
+                data, points, _ = detector.detectAndDecode(img)
+                if points is not None and data:
+                    decoded_text  = data.strip()
+                    decode_method = "OpenCV"
         except Exception:
+            pass
+
+    if not decoded_text and PYZBAR_AVAILABLE:
+        try:
+            img   = Image.open(image_path)
+            codes = decode(img)
+            if codes:
+                decoded_text  = codes[0].data.decode("utf-8", errors="replace").strip()
+                decode_method = "pyzbar"
+        except Exception:
+            pass
+
+    if not decoded_text:
+        return _build_result(0, ["No valid QR code could be decoded from the image. Ensure the image is clear and well-lit."])
+
+    metadata["Decoded Via"]      = decode_method or "Unknown"
+    metadata["Content Length"]   = f"{len(decoded_text)} characters"
+    metadata["Content Preview"]  = decoded_text[:100] + ("..." if len(decoded_text) > 100 else "")
+
+    id_items   = [f"✅ QR code successfully decoded using {decode_method}."]
+    text_lower = decoded_text.lower()
+    content_type = "plain text"
+    sub_result   = None
+
+    if decoded_text.startswith(("http://", "https://", "www.")):
+        content_type = "URL"
+        id_items.append(f"ℹ️ QR code encodes a URL destination: {decoded_text}")
+        sub_result = scan_url(decoded_text)
+
+    elif decoded_text.startswith("upi://"):
+        content_type = "UPI Payment Link"
+        id_items.append("ℹ️ QR code encodes a UPI payment deep-link.")
+        pa_match = re.search(r"pa=([^&]+)", decoded_text)
+        if pa_match:
+            upi_id = pa_match.group(1)
+            metadata["UPI ID"] = upi_id
+            id_items.append(f" Payee UPI ID extracted: {upi_id}")
+            sub_result = scan_upi(upi_id)
+        am_match = re.search(r"am=([^&]+)", decoded_text)
+        if am_match:
+            try:
+                amount = float(am_match.group(1))
+                metadata["Pre-filled Amount"] = f"₹{amount:,.2f}"
+                if amount > 50000:
+                    score += 20
+                    id_items.append(f"🚨 Pre-filled payment amount is ₹{amount:,.0f} — unusually high for standard QR codes.")
+            except ValueError:
+                pass
+
+    elif re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", decoded_text):
+        content_type = "Email Address"
+        id_items.append(f"ℹ️ QR code encodes an email address: {decoded_text}")
+        sub_result = scan_email_content(decoded_text)
+
+    elif re.match(r"^\+?\d[\d\s\-]{5,}$", decoded_text):
+        content_type = "Phone Number"
+        id_items.append(f"ℹ️ QR code encodes a phone number: {decoded_text}")
+        sub_result = scan_phone(decoded_text)
+
+    metadata["Content Type"] = content_type
+    sections.append({"title": "QR Code Content Identification", "items": id_items, "severity": "info"})
+
+    if sub_result:
+        score += sub_result["score"]
+        for sub_sec in sub_result.get("sections", []):
+            sub_sec["title"] = f"[{content_type} Scan] {sub_sec['title']}"
+            sections.append(sub_sec)
+        metadata.update({f"  {k}": v for k, v in sub_result.get("metadata", {}).items()})
+
+    flag_items = []
+    qr_red_flags = ["free", "prize", "winner", "reward", "lottery", "verify", "otp", "password", "bank", "login"]
+    hits = [f for f in qr_red_flags if f in text_lower]
+    if hits:
+        score += len(hits) * 10
+        flag_items.append(f"⚠️ Suspicious phrase(s) in QR content: {', '.join(hits)}.")
+    else:
+        flag_items.append("✅ No high-risk phishing keywords detected in QR payload.")
+
+    shorteners = ["bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "rb.gy"]
+    for s in shorteners:
+        if s in text_lower:
             score += 15
-            proto_items.append("⚠️ SSL Certificate verification failed or connection timed out.")
-
-    sections.append({"title": "Protocol & SSL Security", "items": proto_items, "severity": "info"})
-
-    # ── Section 2 : Typosquatting & Brand Impersonation ───────────
-    typo_items = []
-    major_brands = ["google", "paypal", "apple", "amazon", "netflix", "microsoft", "facebook", "instagram"]
-    for brand in major_brands:
-        if brand in domain and domain != f"{brand}.com" and not domain.endswith(f".{brand}.com"):
-            score += 35
-            typo_items.append(f"🚨 Typosquatting Alert: Domain mimics '{brand}' but belongs to a different root address ({domain}).")
+            flag_items.append(f"⚠️ URL shortener '{s}' detected hiding final target domain.")
             break
 
-    # Lookalike character detection (homoglyph check)
-    if any(char in domain for char in ['0', '1', '3', '5']) and any(brand in domain for brand in major_brands):
-        score += 25
-        typo_items.append("⚠️ Potential Lookalike/Homoglyph substitution detected (using numbers instead of letters).")
-
-    if not typo_items:
-        typo_items.append("✅ No popular brand typosquatting or homoglyphs detected.")
-    sections.append({"title": "Brand Impersonation & Typosquatting", "items": typo_items, "severity": "warning" if score > 0 else "ok"})
-
-    # ── Section 3 : WHOIS Domain Age Check ────────────────────────
-    whois_items = []
-    try:
-        info = whois.whois(domain)
-        creation = info.creation_date
-        if isinstance(creation, list):
-            creation = creation[0]
-        if creation:
-            age_days = (datetime.now() - creation).days
-            metadata["Domain Age"] = f"{age_days} days"
-            if age_days < 30:
-                score += 40
-                whois_items.append(f"🚨 Critical Risk: Domain was registered only {age_days} days ago!")
-            elif age_days < 180:
-                score += 20
-                whois_items.append(f"⚠️ Warning: Domain is relatively new ({age_days} days old).")
-            else:
-                whois_items.append(f"✅ Established domain age ({age_days} days old).")
-    except Exception:
-        whois_items.append("ℹ️ WHOIS data lookup unavailable or privacy-protected.")
-    sections.append({"title": "Domain Age & Registrar", "items": whois_items, "severity": "info"})
-
+    sections.append({"title": "Content Red-Flag Analysis", "items": flag_items, "severity": "warning" if hits else "ok"})
     reasons = [item for s in sections for item in s["items"]]
     return _build_result(score, reasons, sections, metadata)
+
 # ══════════════════════════════════════════════════════════════════
 #  Phone Number Scanner
 # ══════════════════════════════════════════════════════════════════
+def scan_photo(image_path):
+    score    = 0
+    reasons  = []
+    sections = []
+    metadata = {}
 
+    if not image_path or not os.path.exists(image_path):
+        return _build_result(0, ["Image file not found"])
+
+    try:
+        img = Image.open(image_path)
+        fmt = img.format
+        width, height = img.size
+        file_size_kb = os.path.getsize(image_path) // 1024
+
+        metadata["File Name"]  = os.path.basename(image_path)
+        metadata["Format"]     = fmt or "Unknown"
+        metadata["Dimensions"] = f"{width} × {height} px"
+        metadata["File Size"]  = f"{file_size_kb} KB"
+
+        # EXIF Metadata Inspection
+        exif_items = []
+        exif_data = {}
+        try:
+            raw = img.info.get("exif")
+            if raw:
+                exif_data = piexif.load(raw)
+        except Exception:
+            pass
+
+        if exif_data:
+            exif_items.append("✅ EXIF metadata header present.")
+            gps = exif_data.get("GPS", {})
+            if gps:
+                score += 20
+                exif_items.append("🚨 Embedded GPS Geolocation tags detected. Physical coordinates exist within EXIF.")
+            else:
+                exif_items.append("✅ No embedded GPS coordinates found.")
+
+            zeroth = exif_data.get("0th", {})
+            make  = zeroth.get(271, b"").decode("utf-8", errors="ignore").strip() if isinstance(zeroth.get(271), bytes) else ""
+            model = zeroth.get(272, b"").decode("utf-8", errors="ignore").strip() if isinstance(zeroth.get(272), bytes) else ""
+            soft  = zeroth.get(305, b"").decode("utf-8", errors="ignore").strip() if isinstance(zeroth.get(305), bytes) else ""
+
+            if make or model:
+                metadata["Camera/Device"] = f"{make} {model}".strip()
+            if soft:
+                metadata["Software Tag"] = soft
+                ai_tools = ["stable diffusion", "midjourney", "dall-e", "firefly", "runwayml", "deepfake", "photoshop"]
+                for tool in ai_tools:
+                    if tool in soft.lower():
+                        score += 35
+                        exif_items.append(f"🚨 Editing or AI generation software detected in EXIF: '{soft}'.")
+                        break
+
+            dt_orig = zeroth.get(36867)
+            dt_mod  = zeroth.get(306)
+            if dt_orig and dt_mod and dt_orig != dt_mod:
+                score += 15
+                exif_items.append("⚠️ Capture vs Modification timestamp mismatch detected (indicates post-processing).")
+        else:
+            score += 10
+            exif_items.append("⚠️ EXIF metadata absent. Stripped metadata is typical for screenshots or AI-generated images.")
+
+        sections.append({"title": "EXIF Metadata Inspection", "items": exif_items, "severity": "info"})
+
+        # Forensic Pixel-Level Signals
+        pixel_items = []
+        arr = np.array(img.convert("RGB"))
+        channel_stds = [arr[:, :, c].std() for c in range(3)]
+        avg_std = round(sum(channel_stds) / 3, 2)
+        channel_means = [arr[:, :, c].mean() for c in range(3)]
+        mean_diff = round(max(channel_means) - min(channel_means), 1)
+
+        metadata["Pixel Noise (std)"] = str(avg_std)
+        if avg_std < 8:
+            score += 15
+            pixel_items.append(f"⚠️ Low pixel noise standard deviation ({avg_std}). Indicates synthetic smoothing typical of AI generation.")
+        else:
+            pixel_items.append(f"✅ Natural camera sensor noise levels ({avg_std}).")
+
+        if width == height and width in [512, 768, 1024, 1280, 2048]:
+            score += 15
+            pixel_items.append(f"⚠️ Square resolution ({width}x{height}px) matches default generative AI model outputs.")
+
+        sections.append({"title": "Forensic Pixel Analysis", "items": pixel_items, "severity": "info"})
+
+    except Exception as e:
+        sections.append({"title": "Error", "items": [f"Image analysis failed: {str(e)}"], "severity": "critical"})
+
+    reasons = [item for s in sections for item in s["items"]]
+    return _build_result(score, reasons, sections, metadata)
 def query_live_threat_api(cleaned_number):
     """
     Queries a live external threat intelligence or carrier lookup API 
@@ -797,7 +914,7 @@ def scan_qr(image_path):
         content_type = "URL"
         id_items.append(f"ℹ️   QR code encodes a URL: {decoded_text[:80]}{'...' if len(decoded_text)>80 else ''}")
         id_items.append("     A nested URL scan has been performed — see sections below.")
-        sub_result = scan_url(decoded_text)
+        sub_result = scan_qr(decoded_text)
 
     elif decoded_text.startswith("upi://"):
         content_type = "UPI Payment Link"
@@ -1422,7 +1539,7 @@ def print_result(label, result):
 # ══════════════════════════════════════════════════════════════════
 
 MENU = {
-    "1": ("URL",                  scan_url,    "Enter URL (e.g. https://example.com): ",         False),
+    "1": ("URL",                  scan_qr,    "Enter URL (e.g. https://example.com): ",         False),
     "2": ("Phone Number",         scan_phone,  "Enter phone number (e.g. +919876543210): ",       False),
     "3": ("Email Address",        scan_email_content,  "Enter email address: ",                           False),
     "4": ("UPI ID",               scan_upi,    "Enter UPI ID (e.g. name@okaxis): ",               False),
