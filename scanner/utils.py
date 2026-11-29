@@ -7,6 +7,7 @@ from collections import Counter
 import socket
 import requests
 import urllib.request
+import ipaddress
 import phonenumbers
 from phonenumbers import geocoder, carrier
 
@@ -30,6 +31,32 @@ OUI_VENDOR_MAP = {
     "F4:F5:DB": "Apple",
     "F0:99:B6": "Apple",
 }
+
+def _check_public_ip(ip_str):
+    try:
+        addr = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return "Not a valid IPv4/IPv6 address."
+    if (addr.is_private or addr.is_loopback or addr.is_link_local
+            or addr.is_reserved or addr.is_multicast or addr.is_unspecified):
+        return "This is a private/reserved IP. It has no public location."
+    return None
+
+def _from_ipwho(ip):
+    d = requests.get(f"https://ipwho.is/{ip}", timeout=6).json()
+    if not d.get("success"):
+        raise ValueError(d.get("message", "ipwho.is failed"))
+    conn = d.get("connection") or {}
+    return {
+        "ip": d.get("ip"), "city": d.get("city"), "region": d.get("region"),
+        "country": d.get("country"), "country_code": d.get("country_code"),
+        "postal": d.get("postal"), "lat": d.get("latitude"), "lon": d.get("longitude"),
+        "timezone": (d.get("timezone") or {}).get("id"),
+        "asn": f"AS{conn['asn']}" if conn.get("asn") else None,
+        "isp": conn.get("isp") or conn.get("org"), "org": conn.get("org"),
+    }
+
+
 
 def resolve_vendor(bssid):
     """Extracts MAC prefix to resolve hardware vendor."""
@@ -236,6 +263,37 @@ def detect_input_type(value: str) -> str:
         return "domain"
     return "unknown"
 
+def lookup_ip(ip_str):
+    """Tries three providers in turn so one rate limit doesn't break the tool."""
+    ip_str = (ip_str or "").strip()
+    problem = _check_public_ip(ip_str)
+    if problem:
+        return {"error": problem}
+
+    errors = []
+    for provider in (_from_ipwho, _from_ipapi_co, _from_ip_api):
+        try:
+            r = provider(ip_str)
+            if r.get("lat") is None or r.get("lon") is None:
+                raise ValueError("no coordinates returned")
+            return {
+                "type": "IP Geolocation",
+                "ip_address": r["ip"] or ip_str,
+                "city": r["city"] or "Unknown",
+                "region": r["region"] or "Unknown",
+                "country": f"{r['country']} ({r['country_code']})",
+                "postal_code": r["postal"] or "N/A",
+                "timezone": r["timezone"] or "N/A",
+                "asn": r["asn"] or "N/A",
+                "isp_organization": r["isp"] or "Unknown ISP",
+                "latitude": float(r["lat"]),
+                "longitude": float(r["lon"]),
+                "source": provider.__name__.replace("_from_", ""),
+                "note": "Approximate city/ISP-level location. Not a street address.",
+            }
+        except Exception as e:
+            errors.append(f"{provider.__name__}: {e}")
+    return {"error": "All lookup providers failed. " + " | ".join(errors)}
 
 def lookup_ip(ip_str):
     """Queries ipapi.co for IP geolocation details."""
@@ -312,42 +370,60 @@ def lookup_phone(phone_str: str) -> dict:
             "threatScore": 5
         }
 
-def lookup_email(email_str: str) -> dict:
-    """Validates email format and checks domain MX/A record status."""
-    email_str = email_str.strip()
-    match = re.match(r"^[\w\.-]+@([\w\.-]+\.\w+)$", email_str)
-    
-    if not match:
-        return {"error": "Invalid email address format."}
-    
-    domain = match.group(1)
-    status = "Unreachable domain"
-    try:
-        socket.gethostbyname(domain)
-        status = "Active (Domain resolves)"
-    except socket.gaierror:
-        pass
-
+def _from_ipapi_co(ip):
+    d = requests.get(f"https://ipapi.co/{ip}/json/", timeout=6,
+                     headers={"User-Agent": "ScanoShield-Locator/1.0"}).json()
+    if d.get("error"):
+        raise ValueError(d.get("reason", "ipapi.co failed"))
     return {
-        "type": "Email Address",
-        "email": email_str,
-        "domain": domain,
-        "status": status,
-        "note": "Email addresses do not broadcast real-time physical GPS location."
+        "ip": d.get("ip"), "city": d.get("city"), "region": d.get("region"),
+        "country": d.get("country_name"), "country_code": d.get("country_code"),
+        "postal": d.get("postal"), "lat": d.get("latitude"), "lon": d.get("longitude"),
+        "timezone": d.get("timezone"), "asn": d.get("asn"),
+        "isp": d.get("org"), "org": d.get("org"),
     }
 
+def _from_ip_api(ip):
+    # ip-api.com free tier is HTTP only
+    d = requests.get(
+        f"http://ip-api.com/json/{ip}"
+        "?fields=status,message,country,countryCode,regionName,city,zip,lat,lon,timezone,isp,org,as,query",
+        timeout=6).json()
+    if d.get("status") != "success":
+        raise ValueError(d.get("message", "ip-api failed"))
+    return {
+        "ip": d.get("query"), "city": d.get("city"), "region": d.get("regionName"),
+        "country": d.get("country"), "country_code": d.get("countryCode"),
+        "postal": d.get("zip"), "lat": d.get("lat"), "lon": d.get("lon"),
+        "timezone": d.get("timezone"), "asn": (d.get("as") or "").split(" ")[0] or None,
+        "isp": d.get("isp"), "org": d.get("org"),
+    }
 
-def lookup_domain(domain_str: str) -> dict:
-    """Resolves a domain name to its primary IP address and performs geolocation."""
+def lookup_email(email_str):
+    import re
+    email_str = email_str.strip()
+    m = re.match(r"^[\w\.\+-]+@([\w\.-]+\.\w+)$", email_str)
+    if not m:
+        return {"error": "Invalid email address format."}
+    domain = m.group(1)
+    result = lookup_domain(domain)
+    if "error" in result:
+        return result
+    return {**result, "type": "Email Address", "email": email_str,
+            "note": "Shows the mail provider's server location only. "
+                    "An email address does not reveal where its owner is."}
+
+
+def lookup_domain(domain_str):
     domain_str = domain_str.strip()
     try:
         resolved_ip = socket.gethostbyname(domain_str)
-        ip_data = lookup_ip(resolved_ip)
-        return {
-            "type": "Domain Name",
-            "domain": domain_str,
-            "resolved_ip": resolved_ip,
-            "ip_data": ip_data
-        }
     except socket.gaierror:
         return {"error": f"Could not resolve IP for domain {domain_str}"}
+    ip_data = lookup_ip(resolved_ip)
+    if "error" in ip_data:
+        return ip_data
+    # Flattened so the frontend can read lat/lon/country directly
+    return {**ip_data, "type": "Domain Name", "domain": domain_str,
+            "resolvedIp": resolved_ip,
+            "note": "Location of the server hosting the domain (may be a CDN)."}

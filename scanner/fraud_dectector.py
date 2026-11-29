@@ -1,5 +1,6 @@
 import re
 import os
+from urllib.parse import urlparse, parse_qs, unquote
 import sys
 import whois
 from urllib.parse import urlparse
@@ -104,115 +105,89 @@ def _build_result(score, reasons, sections=None, metadata=None):
 # ══════════════════════════════════════════════════════════════════
 #  URL Scanner
 # ══════════════════════════════════════════════════════════════════
-def scan_url(image_path):
-    score    = 0
-    reasons  = []
+def scan_url(target):
+    score = 0
     sections = []
     metadata = {}
 
-    if not image_path or not os.path.exists(image_path):
-        return _build_result(0, ["Image file not found"])
+    if not target or not str(target).strip():
+        return _build_result(0, ["No URL or domain provided"])
 
-    decoded_text = None
-    decode_method = None
+    raw = str(target).strip()
+    parsed = urlparse(raw if "://" in raw else f"https://{raw}")
+    host = (parsed.hostname or "").lower().strip(".")
+    scheme = (parsed.scheme or "https").lower()
 
-    if OPENCV_AVAILABLE:
-        try:
-            img = cv2.imread(image_path)
-            if img is not None:
-                detector = cv2.QRCodeDetector()
-                data, points, _ = detector.detectAndDecode(img)
-                if points is not None and data:
-                    decoded_text  = data.strip()
-                    decode_method = "OpenCV"
-        except Exception:
-            pass
+    metadata["Input"] = raw
+    metadata["Host / Domain"] = host or "Invalid"
+    metadata["Scheme"] = scheme
 
-    if not decoded_text and PYZBAR_AVAILABLE:
-        try:
-            img   = Image.open(image_path)
-            codes = decode(img)
-            if codes:
-                decoded_text  = codes[0].data.decode("utf-8", errors="replace").strip()
-                decode_method = "pyzbar"
-        except Exception:
-            pass
+    if not host or "." not in host:
+        return _build_result(
+            25,
+            ["Invalid domain or URL format."],
+            [{"title": "URL Parsing", "items": ["Could not extract a valid hostname."], "severity": "warning"}],
+            metadata,
+        )
 
-    if not decoded_text:
-        return _build_result(0, ["No valid QR code could be decoded from the image. Ensure the image is clear and well-lit."])
-
-    metadata["Decoded Via"]      = decode_method or "Unknown"
-    metadata["Content Length"]   = f"{len(decoded_text)} characters"
-    metadata["Content Preview"]  = decoded_text[:100] + ("..." if len(decoded_text) > 100 else "")
-
-    id_items   = [f"✅ QR code successfully decoded using {decode_method}."]
-    text_lower = decoded_text.lower()
-    content_type = "plain text"
-    sub_result   = None
-
-    if decoded_text.startswith(("http://", "https://", "www.")):
-        content_type = "URL"
-        id_items.append(f"ℹ️ QR code encodes a URL destination: {decoded_text}")
-        sub_result = scan_url(decoded_text)
-
-    elif decoded_text.startswith("upi://"):
-        content_type = "UPI Payment Link"
-        id_items.append("ℹ️ QR code encodes a UPI payment deep-link.")
-        pa_match = re.search(r"pa=([^&]+)", decoded_text)
-        if pa_match:
-            upi_id = pa_match.group(1)
-            metadata["UPI ID"] = upi_id
-            id_items.append(f" Payee UPI ID extracted: {upi_id}")
-            sub_result = scan_upi(upi_id)
-        am_match = re.search(r"am=([^&]+)", decoded_text)
-        if am_match:
-            try:
-                amount = float(am_match.group(1))
-                metadata["Pre-filled Amount"] = f"₹{amount:,.2f}"
-                if amount > 50000:
-                    score += 20
-                    id_items.append(f"🚨 Pre-filled payment amount is ₹{amount:,.0f} — unusually high for standard QR codes.")
-            except ValueError:
-                pass
-
-    elif re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", decoded_text):
-        content_type = "Email Address"
-        id_items.append(f"ℹ️ QR code encodes an email address: {decoded_text}")
-        sub_result = scan_email_content(decoded_text)
-
-    elif re.match(r"^\+?\d[\d\s\-]{5,}$", decoded_text):
-        content_type = "Phone Number"
-        id_items.append(f"ℹ️ QR code encodes a phone number: {decoded_text}")
-        sub_result = scan_phone(decoded_text)
-
-    metadata["Content Type"] = content_type
-    sections.append({"title": "QR Code Content Identification", "items": id_items, "severity": "info"})
-
-    if sub_result:
-        score += sub_result["score"]
-        for sub_sec in sub_result.get("sections", []):
-            sub_sec["title"] = f"[{content_type} Scan] {sub_sec['title']}"
-            sections.append(sub_sec)
-        metadata.update({f"  {k}": v for k, v in sub_result.get("metadata", {}).items()})
-
-    flag_items = []
-    qr_red_flags = ["free", "prize", "winner", "reward", "lottery", "verify", "otp", "password", "bank", "login"]
-    hits = [f for f in qr_red_flags if f in text_lower]
-    if hits:
-        score += len(hits) * 10
-        flag_items.append(f"⚠️ Suspicious phrase(s) in QR content: {', '.join(hits)}.")
+    # 1. Domain & URL Heuristics
+    heur_items = []
+    if scheme != "https":
+        score += 15
+        heur_items.append("⚠️ Connection is not using HTTPS.")
     else:
-        flag_items.append("✅ No high-risk phishing keywords detected in QR payload.")
+        heur_items.append("✅ Uses HTTPS scheme.")
 
-    shorteners = ["bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "rb.gy"]
-    for s in shorteners:
-        if s in text_lower:
+    if re.match(r"^\d{1,3}(\.\d{1,3}){3}$", host):
+        score += 30
+        heur_items.append("🚨 URL uses a raw IP address instead of a domain name.")
+
+    if len(host.split(".")) > 4:
+        score += 15
+        heur_items.append("⚠️ Excessive number of subdomains detected.")
+
+    shorteners = ("bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "rb.gy", "is.gd")
+    if any(host == s or host.endswith("." + s) for s in shorteners):
+        score += 20
+        heur_items.append("⚠️ URL shortener detected; final destination may be masked.")
+
+    phish_words = ("login", "verify", "update", "secure", "account", "free", "prize", "bank", "kyc")
+    full_lower = f"{host}{parsed.path}".lower()
+    hits = [w for w in phish_words if w in full_lower]
+    if hits:
+        score += min(len(hits) * 10, 30)
+        heur_items.append(f"⚠️ Suspicious keywords in URL/domain: {', '.join(hits)}.")
+    elif not heur_items:
+        heur_items.append("✅ No obvious URL heuristic red flags.")
+
+    sections.append({"title": "Domain & URL Heuristics", "items": heur_items, "severity": "warning" if hits else "info"})
+
+    # 2. DNS & SSL Check
+    net_items = []
+    resolved_ip = None
+    try:
+        resolved_ip = socket.gethostbyname(host)
+        metadata["Resolved IP"] = resolved_ip
+        net_items.append(f"✅ Domain resolves to IP: {resolved_ip}")
+    except Exception:
+        score += 20
+        net_items.append("⚠️ Domain could not be resolved via DNS (may be newly registered, parked, or offline).")
+
+    if resolved_ip:
+        try:
+            ctx = ssl.create_default_context()
+            with socket.create_connection((host, 443), timeout=4) as sock:
+                with ctx.wrap_socket(sock, server_hostname=host) as ssock:
+                    cert = ssock.getpeercert()
+                    if cert:
+                        net_items.append("✅ Valid TLS/SSL certificate presented.")
+        except Exception:
             score += 15
-            flag_items.append(f"⚠️ URL shortener '{s}' detected hiding final target domain.")
-            break
+            net_items.append("⚠️ Could not verify a valid TLS/SSL certificate on port 443.")
 
-    sections.append({"title": "Content Red-Flag Analysis", "items": flag_items, "severity": "warning" if hits else "ok"})
-    reasons = [item for s in sections for item in s["items"]]
+    sections.append({"title": "DNS & TLS Verification", "items": net_items, "severity": "info"})
+
+    reasons = [item for sec in sections for item in sec["items"]]
     return _build_result(score, reasons, sections, metadata)
 
 # ══════════════════════════════════════════════════════════════════
@@ -772,232 +747,382 @@ def scan_email_content(raw_text):
 # ══════════════════════════════════════════════════════════════════
 #  UPI ID Scanner
 # ══════════════════════════════════════════════════════════════════
-
-def scan_upi(upi_id):
-    score    = 0
-    reasons  = []
+def scan_upi(target):
+    score = 0
+    reasons = []
     sections = []
     metadata = {}
 
-    if not upi_id:
-        return _build_result(0, ["No UPI ID provided"])
+    if not target or not str(target).strip():
+        return _build_result(0, ["No UPI ID or bank account detail provided."])
 
-    upi_id = upi_id.strip().lower()
-    metadata["Input"] = upi_id
+    raw = str(target).strip()
+    cleaned = raw.lower()
+    metadata["Input"] = raw
 
-    # ── Section 1 : Format validation ─────────────────────────────
-    fmt_items = []
-    if not re.match(r"^[a-zA-Z0-9.\-_]+@[a-zA-Z0-9]+$", upi_id):
-        score += 40
-        fmt_items.append("🚨  Input does not match UPI ID format (localpart@handle). "
-                         "A valid UPI ID looks like: name@okaxis or mobilenumber@ybl.")
-        sections.append({"title": "Format Validation", "items": fmt_items, "severity": "critical"})
-        return _build_result(score, fmt_items, sections, metadata)
+    # Detect whether input looks like a Bank Account / IFSC entry or a UPI VPA
+    ifsc_match = re.search(r"\b([A-Za-z]{4}0[A-Za-z0-9]{6})\b", raw.upper())
+    acct_match = re.search(r"\b(\d{9,18})\b", raw)
 
-    local, handle = upi_id.rsplit("@", 1)
+    # ── Branch A: Bank Account / IFSC Analysis ────────────────────
+    if "@" not in cleaned and (ifsc_match or acct_match):
+        metadata["Target Type"] = "Bank Account / IFSC"
+        bank_items = []
+        acct_items = []
+
+        if acct_match:
+            acct_num = acct_match.group(1)
+            metadata["Account Digits"] = str(len(acct_num))
+            acct_items.append(f"Account number detected ({len(acct_num)} digits).")
+
+            if len(set(acct_num)) <= 2:
+                score += 25
+                msg = "Account number uses repetitive/uniform digits — often fake or test input."
+                reasons.append(msg)
+                acct_items.append(msg)
+            elif acct_num in "01234567890123456789" or acct_num in "98765432109876543210":
+                score += 20
+                msg = "Account number follows a sequential digit pattern."
+                reasons.append(msg)
+                acct_items.append(msg)
+            else:
+                acct_items.append("Account digit structure looks normal.")
+        else:
+            score += 15
+            msg = "IFSC code provided without a recognizable 9–18 digit bank account number."
+            reasons.append(msg)
+            acct_items.append(msg)
+
+        if ifsc_match:
+            ifsc = ifsc_match.group(1)
+            bank_code = ifsc[:4]
+            metadata["IFSC Code"] = ifsc
+            metadata["Bank Code"] = bank_code
+            bank_items.append(f"Valid IFSC format detected ({ifsc}) with bank code '{bank_code}'.")
+        else:
+            score += 15
+            msg = "No valid 11-character IFSC code found (expected format: 4 letters + 0 + 6 alphanumeric chars)."
+            reasons.append(msg)
+            bank_items.append(msg)
+
+        if any(w in cleaned for w in ("refund", "lottery", "prize", "customs", "kyc", "reward", "tax")):
+            score += 25
+            msg = "High-risk scam context words found alongside bank details."
+            reasons.append(msg)
+            bank_items.append(msg)
+
+        sections.append({"title": "Account & IFSC Validation", "items": acct_items + bank_items, "severity": "info"})
+
+        if not reasons:
+            reasons = ["Bank account/IFSC format looks valid; always verify payee identity before transferring funds."]
+
+        return _build_result(score, reasons, sections, metadata)
+
+    # ── Branch B: UPI ID (VPA) Analysis ───────────────────────────
+    metadata["Target Type"] = "UPI ID (VPA)"
+
+    if not re.match(r"^[a-z0-9._-]+@[a-z0-9]+$", cleaned):
+        score += 35
+        msg = "Invalid UPI ID format — expected format like 'username@bankhandle' or '9876543210@ybl'."
+        reasons.append(msg)
+        sections.append({"title": "Format Validation", "items": [msg], "severity": "critical"})
+        return _build_result(score, reasons, sections, metadata)
+
+    local, handle = cleaned.rsplit("@", 1)
     metadata["Local Part"] = local
-    metadata["Handle"]     = f"@{handle}"
-    fmt_items.append(f"✅  Valid UPI ID format — local: '{local}', handle: '@{handle}'.")
-    sections.append({"title": "Format Validation", "items": fmt_items, "severity": "ok"})
+    metadata["UPI Handle"] = f"@{handle}"
 
-    # ── Section 2 : Handle verification ───────────────────────────
-    handle_items = []
+    fmt_items = [f"Valid UPI VPA syntax: local handle '{local}' on provider '@{handle}'."]
+    sections.append({"title": "UPI Format Validation", "items": fmt_items, "severity": "ok"})
+
+    # Provider / Handle Check
     known_handles = {
         "okaxis", "okhdfcbank", "okicici", "oksbi",
-        "ybl", "ibl", "axl", "upi", "paytm", "apl",
-        "fbl", "ikwik", "rajgovhdfcbank", "barodampay",
-        "cnrb", "kotak", "indus", "unionbank", "pnb",
-        "mahb", "sib", "kvb", "dbs", "allbank", "andb", "aubank"
+        "ybl", "ibl", "axl", "upi", "paytm", "apl", "abfspay",
+        "fbl", "ikwik", "barodampay", "cnrb", "kotak", "indus",
+        "unionbank", "pnb", "mahb", "sib", "kvb", "dbs", "aubank",
+        "jupiteraxis", "naviaxis", "sliceaxis", "superyes", "ptyes", "ptsbi", "pthdfc", "pticici"
     }
+    handle_items = []
     if handle not in known_handles:
-        score += 20
-        handle_items.append(f"⚠️   '@{handle}' is not in the list of NPCI-recognised UPI handles. "
-                            "This does not mean it is fraudulent — banks sometimes use custom "
-                            "handles — but you should verify it directly with your bank before "
-                            "making any payment.")
+        score += 15
+        msg = f"Handle '@{handle}' is not in the standard verified handle list — verify carefully before sending money."
+        reasons.append(msg)
+        handle_items.append(msg)
     else:
-        handle_items.append(f"✅  '@{handle}' is a recognised UPI banking handle.")
-    sections.append({"title": "Handle Verification", "items": handle_items, "severity": "warning" if handle not in known_handles else "ok"})
+        handle_items.append(f"Handle '@{handle}' matches a recognized UPI/PSP handle.")
 
-    # ── Section 3 : Keyword analysis ──────────────────────────────
+    if re.search(r"(sbi|hdfc|icici|axis|paytm|gpay|phonepe|bhim|rbi|npci)", handle) and handle not in known_handles:
+        score += 25
+        msg = f"Lookalike bank/payment brand inside custom handle '@{handle}'."
+        reasons.append(msg)
+        handle_items.append(msg)
+
+    sections.append({"title": "PSP & Handle Verification", "items": handle_items, "severity": "warning" if handle not in known_handles else "ok"})
+
+    # Local-part & Scam Keyword Analysis
     kw_items = []
-    suspicious_upi = [
-        "free", "gift", "reward", "prize", "lucky", "win",
-        "lottery", "refund", "cashback", "bonus", "offer",
-        "tax", "income", "govt", "gov", "pm", "police",
-        "cbi", "uidai", "paytm", "helpdesk", "support"
+    high_risk_keywords = [
+        "refund", "cashback", "prize", "lottery", "winner", "reward",
+        "free", "bonus", "gift", "kyc", "police", "cbi", "cyber",
+        "income", "tax", "customs", "govt", "gov", "uidai", "support", "helpdesk"
     ]
-    kw_hits = [w for w in suspicious_upi if w in local]
-    if kw_hits:
-        for _ in kw_hits:
-            score += 15
-        kw_items.append(f"🚨  Suspicious keyword(s) in local part: {', '.join(repr(w) for w in kw_hits)}. "
-                        "UPI IDs containing words like 'refund', 'govt', 'prize', or 'cbi' are "
-                        "almost certainly fraudulent. Government agencies and banks do NOT collect "
-                        "payments via UPI IDs with such names.")
+    hits = [kw for kw in high_risk_keywords if kw in local]
+    if hits:
+        score += min(len(hits) * 18, 50)
+        msg = f"Scam/lure keyword(s) in UPI ID: {', '.join(hits)} — scammers often use 'refund', 'kyc', 'prize', or authority terms."
+        reasons.append(msg)
+        kw_items.append(msg)
     else:
-        kw_items.append("✅  No suspicious keywords found in the UPI local part.")
+        kw_items.append("No high-risk fraud or impersonation keywords in the UPI ID.")
 
     digit_count = len(re.findall(r"\d", local))
-    if digit_count >= 8:
+    metadata["Digits in Local Part"] = str(digit_count)
+    if len(set(local)) == 1 and len(local) >= 4:
+        score += 20
+        msg = "Repeated single-character local part detected."
+        reasons.append(msg)
+        kw_items.append(msg)
+    elif digit_count >= 10:
         score += 10
-        kw_items.append(f"⚠️   Local part contains {digit_count} digits — unusual for a genuine UPI ID. "
-                        "Fake IDs often use long random numbers to appear as mobile-linked accounts.")
+        msg = f"Contains {digit_count} digits — verify the recipient name on the payment screen before approving."
+        reasons.append(msg)
+        kw_items.append(msg)
+    elif len(local) <= 2:
+        score += 10
+        msg = f"Very short local handle ({len(local)} chars) — double-check recipient details."
+        reasons.append(msg)
+        kw_items.append(msg)
+    else:
+        kw_items.append("Local handle length and character distribution look normal.")
 
-    if len(local) <= 2:
-        score += 15
-        kw_items.append(f"⚠️   Local part is very short ({len(local)} character(s)). "
-                        "Genuine UPI IDs typically have longer, meaningful local parts.")
+    sections.append({"title": "Behavioral & Keyword Risk Check", "items": kw_items, "severity": "critical" if hits else "info"})
 
-    sections.append({"title": "Local-Part & Keyword Analysis", "items": kw_items, "severity": "critical" if kw_hits else "ok"})
+    if not reasons:
+        reasons = ["No UPI fraud indicators detected; always remember that entering your UPI PIN is only needed to PAY money, never to RECEIVE it."]
 
-    reasons = [item for s in sections for item in s["items"]]
     return _build_result(score, reasons, sections, metadata)
 
-
-# ══════════════════════════════════════════════════════════════════
-#  QR Code Scanner
-# ══════════════════════════════════════════════════════════════════
-
 def scan_qr(image_path):
-    score    = 0
-    reasons  = []
+    score = 0
+    reasons = []
     sections = []
     metadata = {}
 
     if not image_path or not os.path.exists(image_path):
-        return _build_result(0, ["Image file not found"])
+        return _build_result(0, ["Image file not found."])
 
-    # ── Decode QR ─────────────────────────────────────────────────
+    # ── 1. Image & QR Decoding ────────────────────────────────────
     decoded_text = None
     decode_method = None
+    img_format = "Unknown"
+    img_size = "Unknown"
+    file_kb = round(os.path.getsize(image_path) / 1024, 1)
 
     try:
-        if OPENCV_AVAILABLE:
-            img = cv2.imread(image_path)
-            if img is not None:
-                detector = cv2.QRCodeDetector()
-                data, points, _ = detector.detectAndDecode(img)
-                if points is not None and data:
-                    decoded_text  = data.strip()
-                    decode_method = "OpenCV"
+        with Image.open(image_path) as pil_img:
+            img_format = pil_img.format or "Unknown"
+            img_size = f"{pil_img.width} × {pil_img.height} px"
     except Exception:
         pass
 
-    if not decoded_text:
+    if OPENCV_AVAILABLE:
         try:
-            from pyzbar.pyzbar import decode as pyzbar_decode
-            img   = Image.open(image_path)
-            codes = pyzbar_decode(img)
-            if codes:
-                decoded_text  = codes[0].data.decode("utf-8", errors="replace").strip()
-                decode_method = "pyzbar"
+            cv_img = cv2.imread(image_path)
+            if cv_img is not None:
+                detector = cv2.QRCodeDetector()
+                data, points, _ = detector.detectAndDecode(cv_img)
+                if points is not None and data:
+                    decoded_text = data.strip()
+                    decode_method = "OpenCV"
         except Exception:
             pass
 
+    if not decoded_text and PYZBAR_AVAILABLE:
+        try:
+            with Image.open(image_path) as pil_img:
+                codes = decode(pil_img)
+                if codes:
+                    decoded_text = codes[0].data.decode("utf-8", errors="replace").strip()
+                    decode_method = "pyzbar"
+        except Exception:
+            pass
+
+    metadata["File Name"] = os.path.basename(image_path)
+    metadata["Image Format"] = img_format
+    metadata["Image Dimensions"] = img_size
+    metadata["File Size"] = f"{file_kb} KB"
+
+    # If no QR code is present, run full image/photo forensic analysis
     if not decoded_text:
-        return _build_result(0, ["No QR code could be detected in the provided image. "
-                                  "Ensure the image is clear, well-lit, and contains a valid QR code."])
+        metadata["QR Code Detected"] = "No (Standard Image)"
+        photo_res = scan_photo(image_path) if "scan_photo" in globals() and callable(scan_photo) else None
 
-    metadata["Decoded Via"]    = decode_method or "Unknown"
-    metadata["Content Length"] = f"{len(decoded_text)} characters"
-    metadata["Content Preview"] = decoded_text[:100] + ("..." if len(decoded_text) > 100 else "")
+        if photo_res:
+            combined_meta = {**metadata, **photo_res.get("metadata", {})}
+            combined_sections = [{
+                "title": "QR & Image Mode Detection",
+                "items": [
+                    "No QR code found in image — switched to full Image Forensics mode.",
+                    f"QR decoders checked: OpenCV ({'ready' if OPENCV_AVAILABLE else 'unavailable'}), pyzbar ({'ready' if PYZBAR_AVAILABLE else 'unavailable'}).",
+                ],
+                "severity": "info",
+            }] + photo_res.get("sections", [])
 
-    # ── Section 1 : Content identification ────────────────────────
-    id_items = [f"✅  QR code successfully decoded using {decode_method}."]
+            photo_reasons = photo_res.get("reasons") or ["Image analyzed with no suspicious indicators."]
+            return _build_result(photo_res.get("score", 0), photo_reasons, combined_sections, combined_meta)
+
+        return _build_result(
+            0,
+            ["No QR code detected, and photo forensics helper is unavailable."],
+            [],
+            metadata,
+        )
+
+    # ── 2. QR Payload Type & Deep Inspection ──────────────────────
+    metadata["QR Code Detected"] = "Yes"
+    metadata["Decoded Via"] = decode_method or "Unknown"
+    metadata["Payload Length"] = f"{len(decoded_text)} chars"
+    metadata["Decoded Payload"] = decoded_text
+
+    decode_items = [
+        f"Decoded successfully via {decode_method}.",
+        f"Full payload ({len(decoded_text)} chars): {decoded_text}",
+    ]
+
     text_lower = decoded_text.lower()
+    content_type = "Plain Text"
+    sub_result = None
 
-    content_type = "plain text"
-    sub_result   = None
+    if text_lower.startswith(("http://", "https://", "www.")):
+        content_type = "URL / Web Link"
+        normalized_url = decoded_text if "://" in decoded_text else f"https://{decoded_text}"
+        parsed_url = urlparse(normalized_url)
+        metadata["Target Host"] = parsed_url.hostname or "N/A"
+        metadata["Target Path"] = parsed_url.path or "/"
+        if parsed_url.query:
+            metadata["Query Params"] = parsed_url.query
 
-    if decoded_text.startswith("http://") or decoded_text.startswith("https://") or decoded_text.startswith("www."):
-        content_type = "URL"
-        id_items.append(f"ℹ️   QR code encodes a URL: {decoded_text[:80]}{'...' if len(decoded_text)>80 else ''}")
-        id_items.append("     A nested URL scan has been performed — see sections below.")
-        sub_result = scan_qr(decoded_text)
+        decode_items.append(f"Detected web URL pointing to host '{parsed_url.hostname or 'unknown'}'.")
+        if "scan_url" in globals() and callable(scan_url):
+            sub_result = scan_url(normalized_url)
 
-    elif decoded_text.startswith("upi://"):
+    elif text_lower.startswith("upi://"):
         content_type = "UPI Payment Link"
-        id_items.append("ℹ️   QR code encodes a UPI payment deep-link.")
-        pa_match = re.search(r"pa=([^&]+)", decoded_text)
-        if pa_match:
-            upi_id = pa_match.group(1)
-            metadata["UPI ID"] = upi_id
-            id_items.append(f"     Payee UPI ID extracted: {upi_id}")
-            sub_result = scan_upi(upi_id)
-        am_match = re.search(r"am=([^&]+)", decoded_text)
-        if am_match:
+        parsed_upi = urlparse(decoded_text)
+        qs = parse_qs(parsed_upi.query)
+
+        payee_vpa = unquote(qs.get("pa", [""])[0]).strip()
+        payee_name = unquote(qs.get("pn", [""])[0]).strip()
+        amount_raw = qs.get("am", [""])[0].strip()
+        currency = qs.get("cu", ["INR"])[0].strip()
+        txn_ref = qs.get("tr", [""])[0].strip()
+        note_msg = unquote(qs.get("tn", [""])[0]).strip()
+
+        if payee_vpa:
+            metadata["Payee UPI ID"] = payee_vpa
+            decode_items.append(f"Extracted Payee UPI ID: {payee_vpa}")
+            if "scan_upi" in globals() and callable(scan_upi):
+                sub_result = scan_upi(payee_vpa)
+        if payee_name:
+            metadata["Payee Name"] = payee_name
+            decode_items.append(f"Payee Name: {payee_name}")
+        if currency:
+            metadata["Currency"] = currency
+        if txn_ref:
+            metadata["Transaction Ref"] = txn_ref
+        if note_msg:
+            metadata["Payment Note"] = note_msg
+            decode_items.append(f"Payment Note: {note_msg}")
+
+        if amount_raw:
+            metadata["Pre-filled Amount"] = f"{currency} {amount_raw}"
             try:
-                amount = float(am_match.group(1))
-                metadata["Pre-filled Amount"] = f"₹{amount:,.2f}"
-                if amount > 50000:
+                amount_val = float(amount_raw)
+                if amount_val > 50000:
                     score += 20
-                    id_items.append(f"🚨  Pre-filled payment amount is ₹{amount:,.0f} — unusually large. "
-                                    "Legitimate QR codes rarely pre-fill amounts above ₹50,000.")
+                    msg = f"High pre-filled payment amount ({currency} {amount_val:,.2f}) in QR code."
+                    reasons.append(msg)
+                    decode_items.append(msg)
                 else:
-                    id_items.append(f"ℹ️   Pre-filled amount: ₹{amount:,.2f}")
+                    decode_items.append(f"Pre-filled amount: {currency} {amount_val:,.2f}")
             except ValueError:
-                pass
-        pn_match = re.search(r"pn=([^&]+)", decoded_text)
-        if pn_match:
-            metadata["Payee Name"] = pn_match.group(1)
+                decode_items.append(f"Non-numeric amount parameter: {amount_raw}")
+        else:
+            metadata["Pre-filled Amount"] = "Not specified (user-entered)"
 
     elif re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", decoded_text):
         content_type = "Email Address"
-        id_items.append(f"ℹ️   QR code encodes an email address: {decoded_text}")
-        sub_result = scan_email_content(decoded_text)
+        metadata["Email Address"] = decoded_text
+        decode_items.append(f"Detected email target: {decoded_text}")
+        if "scan_email_content" in globals() and callable(scan_email_content):
+            sub_result = scan_email_content(decoded_text)
 
-    elif re.match(r"^\+?\d[\d\s\-]{5,}$", decoded_text):
+    elif re.match(r"^\+?\d[\d\s\-().]{5,}$", decoded_text):
         content_type = "Phone Number"
-        id_items.append(f"ℹ️   QR code encodes a phone number: {decoded_text}")
-        sub_result = scan_phone(decoded_text)
+        metadata["Phone Number"] = decoded_text
+        decode_items.append(f"Detected phone target: {decoded_text}")
+        if "scan_phone" in globals() and callable(scan_phone):
+            sub_result = scan_phone(decoded_text)
 
     else:
-        id_items.append(f"ℹ️   QR code contains plain text: {decoded_text[:80]}{'...' if len(decoded_text)>80 else ''}")
+        decode_items.append("Payload is plain text or custom non-standard string.")
 
-    metadata["Content Type"] = content_type
-    sections.append({"title": "QR Code Content Identification", "items": id_items, "severity": "info"})
+    metadata["Payload Type"] = content_type
+    sections.append({"title": "QR Code & Payload Details", "items": decode_items, "severity": "info"})
 
-    # ── Merge sub-scanner result ───────────────────────────────────
     if sub_result:
-        score += sub_result["score"]
+        score += sub_result.get("score", 0)
+        for r in sub_result.get("reasons", []):
+            if r not in reasons:
+                reasons.append(r)
+        for k, v in sub_result.get("metadata", {}).items():
+            clean_key = f"{content_type.split('/')[0].strip()} {k}"
+            if clean_key not in metadata:
+                metadata[clean_key] = v
         for sub_sec in sub_result.get("sections", []):
-            sub_sec["title"] = f"[{content_type} Check] {sub_sec['title']}"
-            sections.append(sub_sec)
-        metadata.update({f"  {k}": v for k, v in sub_result.get("metadata", {}).items()})
+            sections.append({
+                "title": f"[{content_type}] {sub_sec.get('title', 'Details')}",
+                "items": sub_sec.get("items", []),
+                "severity": sub_sec.get("severity", "info"),
+            })
 
-    # ── Section 2 : Content red flags ─────────────────────────────
+    # ── 3. Content Red Flags & Shortener Check ────────────────────
     flag_items = []
     qr_red_flags = [
         "free", "prize", "winner", "reward", "lottery",
-        "click here", "limited time", "act now",
-        "verify", "otp", "password", "bank", "login", "confirm"
+        "click here", "limited time", "act now", "urgent",
+        "verify", "otp", "password", "pin", "bank", "login", "confirm", "kyc"
     ]
-    hits = [f for f in qr_red_flags if f in text_lower]
+    hits = [kw for kw in qr_red_flags if kw in text_lower]
     if hits:
-        for _ in hits:
-            score += 10
-        flag_items.append(f"⚠️   {len(hits)} high-risk phrase(s) found in QR content: "
-                          f"{', '.join(repr(h) for h in hits)}.")
-        flag_items.append("     Phrases like 'free', 'prize', 'verify', 'otp', or 'bank' in a QR "
-                          "code strongly suggest a phishing or scam payload.")
+        score += min(len(hits) * 10, 40)
+        msg = f"Suspicious keywords found in QR payload: {', '.join(hits)}."
+        reasons.append(msg)
+        flag_items.append(msg)
     else:
-        flag_items.append("✅  No high-risk phrases detected in the QR content.")
+        flag_items.append("No high-risk phishing or lure keywords found in payload.")
 
-    shorteners = ["bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "rb.gy", "shorturl.at"]
-    for s in shorteners:
-        if s in text_lower:
-            score += 15
-            flag_items.append(f"⚠️   URL shortener detected: '{s}'. Shorteners hide the true destination "
-                               "of a link, making it impossible to verify safety before visiting. "
-                               "This is a common tactic in QR-phishing ('quishing') attacks.")
-            break
+    shorteners = ("bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "rb.gy", "shorturl.at", "is.gd")
+    matched_shortener = next((s for s in shorteners if s in text_lower), None)
+    if matched_shortener:
+        score += 15
+        msg = f"URL shortener '{matched_shortener}' detected — true destination link is masked (common in quishing)."
+        reasons.append(msg)
+        flag_items.append(msg)
+    else:
+        flag_items.append("No known URL shortener domain detected.")
 
-    sections.append({"title": "Content Red-Flag Analysis", "items": flag_items, "severity": "warning" if hits else "ok"})
+    sections.append({
+        "title": "Quishing & Payload Red Flags",
+        "items": flag_items,
+        "severity": "warning" if (hits or matched_shortener) else "ok",
+    })
 
-    reasons = [item for s in sections for item in s["items"]]
+    if not reasons:
+        reasons = ["QR code decoded cleanly with no suspicious payload indicators."]
+
     return _build_result(score, reasons, sections, metadata)
-
 
 # ══════════════════════════════════════════════════════════════════
 #  Social Media Scanner
@@ -1029,25 +1154,24 @@ def _check_platform(platform, url_template, username):
 
 
 def scan_social(handle_or_url):
-    score    = 0
-    reasons  = []
+    score = 0
+    reasons = []
     sections = []
     metadata = {}
 
-    if not handle_or_url:
-        return _build_result(0, ["No profile provided"])
+    if not handle_or_url or not str(handle_or_url).strip():
+        return _build_result(0, ["No social media username or profile URL provided."])
 
-    original = handle_or_url.strip()
-    lower    = original.lower()
+    original = str(handle_or_url).strip()
+    lower = original.lower()
 
-    # ── Extract username ───────────────────────────────────────────
     username = original
     url_path_match = re.search(
         r"(?:instagram|twitter|x|facebook|fb|youtube|tiktok|"
         r"github|reddit|telegram|t|linkedin|twitch|pinterest|"
         r"snapchat|medium|tumblr|patreon|linktree|replit|devto|hashnode)"
         r"\.(?:com|me|tv|to)/(?:@|user/|c/|in/)?([A-Za-z0-9_.'\-]+)",
-        lower
+        lower,
     )
     if url_path_match:
         username = url_path_match.group(1).strip("@").strip(".")
@@ -1055,18 +1179,18 @@ def scan_social(handle_or_url):
         username = original.lstrip("@")
     elif not re.search(r"[\s/\\]", original):
         username = original
-    username = username.split("?")[0].split("#")[0]
+    username = username.split("?")[0].split("#")[0].strip()
 
-    metadata["Username"]      = f"@{username}"
-    metadata["Username Length"] = str(len(username))
+    if not username:
+        return _build_result(20, ["Could not extract a valid username from the provided input."], [], {"Input": original})
 
-    print(f"\n  🔍 Scanning username: @{username}")
-    print(f"  Checking {len(SOCIAL_PLATFORMS)} platforms — please wait...\n")
+    metadata["Target Handle"] = f"@{username}"
+    metadata["Handle Length"] = f"{len(username)} characters"
 
-    # ── Section 1 : Platform existence ────────────────────────────
-    found_on  = []
+    # 1. Platform Coverage
+    found_on = []
     not_found = []
-    skipped   = []
+    manual_check = []
 
     for platform, url_tpl in SOCIAL_PLATFORMS.items():
         found, url, note = _check_platform(platform, url_tpl, username)
@@ -1075,89 +1199,86 @@ def scan_social(handle_or_url):
         elif found is False:
             not_found.append(platform)
         else:
-            skipped.append((platform, url_tpl.format(username), note))
+            manual_check.append((platform, url_tpl.format(username), note or "Verification required"))
 
     exist_items = []
     if found_on:
-        exist_items.append(f"✅  '@{username}' was CONFIRMED active on {len(found_on)} platform(s):")
+        exist_items.append(f"Confirmed active on {len(found_on)} public platform(s):")
         for plat, url in found_on:
-            exist_items.append(f"     [{plat:12s}]  {url}")
+            exist_items.append(f"{plat}: {url}")
     else:
-        exist_items.append(f"❌  '@{username}' was not confirmed on any automatically-checkable platform.")
+        exist_items.append("No public profile automatically confirmed across checked platforms.")
 
-    if not_found:
-        exist_items.append(f"\n  ✗  Account NOT found on: {', '.join(not_found)}.")
+    if manual_check:
+        exist_items.append(f"{len(manual_check)} platform(s) require manual review (login wall or anti-bot protection):")
+        for plat, url, note in manual_check:
+            exist_items.append(f"{plat} ({note}): {url}")
 
-    if skipped:
-        exist_items.append(f"\n  🔗  {len(skipped)} platform(s) could not be checked automatically "
-                           "(bot-protected or login-wall). Verify manually by clicking the links:")
-        for plat_name, url, note in skipped:
-            exist_items.append(f"     [{plat_name:12s}]  {url}  ← {note}")
+    metadata["Confirmed Profiles"] = str(len(found_on))
+    metadata["Not Found"] = str(len(not_found))
+    metadata["Manual Review"] = str(len(manual_check))
+    sections.append({"title": "Platform Presence & Coverage", "items": exist_items, "severity": "info"})
 
-    metadata["Confirmed On"]  = str(len(found_on)) + " platform(s)"
-    metadata["Not Found On"]  = str(len(not_found)) + " platform(s)"
-    metadata["Manual Check"]  = str(len(skipped)) + " platform(s)"
-    sections.append({"title": "Platform Existence Check", "items": exist_items, "severity": "info"})
-
-    # ── Section 2 : Username pattern analysis ─────────────────────
+    # 2. Username Pattern Heuristics
     pattern_items = []
-
     if len(username) <= 3:
         score += 10
-        pattern_items.append(f"⚠️   Very short username ({len(username)} chars). Genuine personal or brand "
-                             "accounts rarely use names shorter than 4 characters.")
+        msg = f"Short username ({len(username)} chars) — uncommon for standard personal handles."
+        reasons.append(msg)
+        pattern_items.append(msg)
     elif len(username) > 25:
         score += 10
-        pattern_items.append(f"⚠️   Very long username ({len(username)} chars). Auto-generated bot accounts "
-                             "often have long, random-looking usernames.")
+        msg = f"Excessively long username ({len(username)} chars) — often seen in automated or bulk accounts."
+        reasons.append(msg)
+        pattern_items.append(msg)
     else:
-        pattern_items.append(f"✅  Username length ({len(username)} chars) is within a normal range.")
+        pattern_items.append(f"Handle length ({len(username)} chars) is within normal bounds.")
 
     digit_count = len(re.findall(r"\d", username))
-    metadata["Digits in Username"] = str(digit_count)
+    metadata["Numeric Digits"] = str(digit_count)
     if digit_count >= 6:
         score += 15
-        pattern_items.append(f"⚠️   Username contains {digit_count} digits. Accounts with 6+ digit characters "
-                             "are statistically far more likely to be bots or auto-registered fake accounts.")
+        msg = f"High digit count ({digit_count} digits) — elevated likelihood of automated or throwaway account."
+        reasons.append(msg)
+        pattern_items.append(msg)
     elif digit_count >= 4:
         score += 5
-        pattern_items.append(f"ℹ️   Username contains {digit_count} digits — slightly above average, "
-                             "worth noting but not conclusive.")
+        pattern_items.append(f"Moderate digit count ({digit_count} digits) — minor heuristic indicator.")
     else:
-        pattern_items.append(f"✅  Low digit count ({digit_count}) — consistent with a human-chosen username.")
+        pattern_items.append(f"Low digit count ({digit_count}) — consistent with organic handles.")
 
     if re.search(r"[a-zA-Z]{3,}\d{4,}$", username):
         score += 10
-        pattern_items.append("⚠️   Username ends with a long trailing digit sequence (e.g. 'john48291'). "
-                             "This pattern is common in bulk-registered fake accounts where a real name "
-                             "is appended with a random number to create a unique handle.")
+        msg = "Trailing numeric suffix pattern detected (e.g., name + 4+ digits) — common in bulk registrations."
+        reasons.append(msg)
+        pattern_items.append(msg)
 
     letters = re.sub(r"[^a-zA-Z]", "", username)
     if len(letters) >= 6:
         vowels = len(re.findall(r"[aeiouAEIOU]", letters))
-        ratio  = round(vowels / len(letters), 2)
-        metadata["Vowel Ratio"] = f"{vowels}/{len(letters)} = {ratio}"
+        ratio = round(vowels / len(letters), 2)
+        metadata["Vowel Ratio"] = f"{ratio:.0%} ({vowels}/{len(letters)})"
         if ratio < 0.15:
             score += 20
-            pattern_items.append(f"🚨  Very low vowel ratio ({vowels} vowels in {len(letters)} letters = {ratio:.0%}). "
-                                 "Human-chosen usernames almost always have a natural vowel distribution. "
-                                 "A near-zero ratio strongly suggests a randomly generated string.")
+            msg = f"Abnormally low vowel ratio ({ratio:.0%}) — suggests a randomly generated or machine-like string."
+            reasons.append(msg)
+            pattern_items.append(msg)
         elif ratio < 0.25:
             score += 8
-            pattern_items.append(f"⚠️   Below-average vowel ratio ({ratio:.0%}) — username may be auto-generated.")
+            pattern_items.append(f"Below-average vowel ratio ({ratio:.0%}) — worth reviewing.")
         else:
-            pattern_items.append(f"✅  Vowel ratio ({ratio:.0%}) looks natural.")
+            pattern_items.append(f"Vowel ratio ({ratio:.0%}) appears natural.")
 
     sep_count = username.count("_") + username.count(".")
     if sep_count >= 4:
         score += 10
-        pattern_items.append(f"⚠️   Username contains {sep_count} separator characters (underscores/dots). "
-                             "Excessive separators are unusual and sometimes used to create variations "
-                             "of a name that mimics another account.")
+        msg = f"Repeated separators ({sep_count} dots/underscores) — sometimes used to spoof existing handles."
+        reasons.append(msg)
+        pattern_items.append(msg)
 
     sections.append({"title": "Username Pattern Analysis", "items": pattern_items, "severity": "info"})
 
-    # ── Section 3 : Impersonation detection ───────────────────────
+    # 3. Impersonation & Homoglyph Check
     imp_items = []
     impersonation_keywords = [
         "official", "real", "verified", "original", "genuine",
@@ -1173,18 +1294,14 @@ def scan_social(handle_or_url):
         "hdfc", "sbi", "icici", "axis", "kotak", "pnb",
     ]
     flagged_kw = [kw for kw in impersonation_keywords if kw in username.lower()]
-    for _ in flagged_kw:
-        score += 20
-
     if flagged_kw:
-        imp_items.append(f"🚨  Impersonation keyword(s) detected in username: {', '.join(flagged_kw)}.")
-        imp_items.append("     Authentic brand, bank, and government accounts NEVER embed their name "
-                        "in a username like this — their handles are verified by the platform and do "
-                        "not need to self-identify. Accounts that do are almost always scammers.")
+        score += len(flagged_kw) * 20
+        msg = f"Authority/brand impersonation terms in handle: {', '.join(flagged_kw)}."
+        reasons.append(msg)
+        imp_items.append(msg)
     else:
-        imp_items.append("✅  No brand, government, or authority impersonation keywords found in username.")
+        imp_items.append("No brand, support, or government impersonation terms found.")
 
-    # Homoglyph / lookalike check
     lookalike_map = {
         "0": "o", "1": "l", "3": "e", "4": "a",
         "5": "s", "6": "g", "8": "b",
@@ -1193,24 +1310,26 @@ def scan_social(handle_or_url):
     found_lookalikes = []
     for fake, real_char in lookalike_map.items():
         if fake in username.lower():
-            found_lookalikes.append(f"'{fake}' → '{real_char}'")
+            found_lookalikes.append(f"'{fake}' -> '{real_char}'")
             score += 12
 
     if found_lookalikes:
-        imp_items.append(f"⚠️   Lookalike / homoglyph character substitution(s) detected: "
-                        f"{', '.join(found_lookalikes)}. "
-                        "Replacing letters with visually similar numbers (e.g. 'l' → '1', "
-                        "'o' → '0') is a classic brand-impersonation technique.")
+        msg = f"Potential homoglyph/lookalike substitutions: {', '.join(found_lookalikes)}."
+        reasons.append(msg)
+        imp_items.append(msg)
     else:
-        imp_items.append("✅  No homoglyph or lookalike character substitutions detected.")
+        imp_items.append("No homoglyph or character-substitution patterns detected.")
 
-    sections.append({"title": "Impersonation & Homoglyph Detection",
-                     "items": imp_items,
-                     "severity": "critical" if flagged_kw else ("warning" if found_lookalikes else "ok")})
+    sections.append({
+        "title": "Impersonation & Homoglyph Screening",
+        "items": imp_items,
+        "severity": "critical" if flagged_kw else ("warning" if found_lookalikes else "ok"),
+    })
 
-    reasons = [item for s in sections for item in s["items"]]
+    if not reasons:
+        reasons = ["No handle anomalies, impersonation indicators, or high-risk patterns detected."]
+
     return _build_result(score, reasons, sections, metadata)
-
 
 # ══════════════════════════════════════════════════════════════════
 #  Photo / Image Scanner

@@ -27,63 +27,64 @@ ANDROID_PERMISSION_INFO = {
 }
 
 SUSPICIOUS_PATTERNS = {
-    # Tumhare existing patterns
-    "eval("      : "Dynamically generated code execute karta hai — malicious instructions chupayi ja sakti hain.",
-    "exec("      : "Runtime pe arbitrary code run kar sakta hai.",
-    "subprocess" : "External programs aur processes launch kar sakta hai.",
-    "os.system"  : "OS commands execute kar sakta hai.",
-    "powershell" : "PowerShell scripts run ya payload download kar sakta hai.",
-    "cmd.exe"    : "Windows shell commands run kar sakta hai.",
-    "socket"     : "Network connections bana sakta hai.",
-    "base64"     : "Code aur payloads chupaane ke liye use hota hai.",
-    "wget"       : "Remote servers se files download kar sakta hai.",
-    "curl"       : "Remote systems se data transfer kar sakta hai.",
+    # Existing patterns
+    "eval("      : "Executes dynamically generated code — can be used to hide malicious instructions.",
+    "exec("      : "Can run arbitrary code at runtime.",
+    "subprocess" : "Can launch external programs and processes.",
+    "os.system"  : "Can execute operating system commands.",
+    "powershell" : "Can run PowerShell scripts or download payloads.",
+    "cmd.exe"    : "Can execute Windows shell commands.",
+    "socket"     : "Can establish network connections.",
+    "base64"     : "Commonly used to encode and obfuscate code or payloads.",
+    "wget"       : "Can download files from remote servers.",
+    "curl"       : "Can transfer data to or from remote systems.",
 
-    # Naye — Ransomware patterns
-    "cryptolocker"      : "Famous ransomware ka naam — highly suspicious.",
+
+    # New — Ransomware patterns
+    "cryptolocker"      : "Famous ransomware name — highly suspicious.",
     "your files have been encrypted" : "Ransomware message pattern.",
     ".locked"           : "Ransomware file extension pattern.",
-    "bitcoin"           : "Ransom payment pattern — suspicious context mein.",
+    "bitcoin"           : "Ransom payment pattern — suspicious context.",
 
-    # Naye — Backdoor / RAT patterns
+    # New — Backdoor / RAT patterns
     "reverse_shell"     : "Reverse shell connection attempt.",
-    "bind_shell"        : "Bind shell — attacker connection accept karta hai.",
+    "bind_shell"        : "Bind shell — accepts incoming attacker connections.",
     "meterpreter"       : "Metasploit payload — common in attacks.",
     "nc -e"             : "Netcat reverse shell command.",
     "bash -i"           : "Interactive bash shell spawn — suspicious.",
 
-    # Naye — Webshell patterns
-    "system($_get"      : "PHP webshell — GET se command execute karta hai.",
-    "system($_post"     : "PHP webshell — POST se command execute karta hai.",
-    "passthru("         : "PHP function jo OS commands chalata hai.",
+    # New — Webshell patterns
+    "system($_get"      : "PHP webshell — executes commands passed via GET.",
+    "system($_post"     : "PHP webshell — executes commands passed via POST.",
+    "passthru("         : "PHP function that executes OS commands.",
     "shell_exec("       : "PHP shell execution function.",
     "eval(base64_decode": "Obfuscated PHP code — common webshell pattern.",
 
-    # Naye — Keylogger patterns
-    "getasynckeystate"  : "Windows keylogger API — keystroke capture.",
-    "setwindowshookex"  : "Windows hook — keyboard/mouse monitoring.",
+    # New — Keylogger patterns
+    "getasynckeystate"  : "Windows keylogger API — captures keystrokes.",
+    "setwindowshookex"  : "Windows hook — monitors keyboard or mouse input.",
     "keylogger"         : "Direct keylogger reference.",
 
-    # Naye — Network threats
-    "urllib.request"    : "Python HTTP requests — payload download ho sakta hai.",
+    # New — Network threats
+    "urllib.request"    : "Python HTTP requests — may download a payload.",
     "http.get("         : "HTTP request — data exfiltration possible.",
     "ftp.connect"       : "FTP connection — suspicious file transfer.",
 }
 
 SUSPICIOUS_EXTENSIONS = {
-    ".exe" : "Windows executable — directly code run kar sakta hai.",
-    ".bat" : "Windows batch script — shell commands run karta hai.",
-    ".cmd" : "Windows command file — batch script jaisa.",
-    ".vbs" : "VBScript — Windows automation abuse hota hai.",
-    ".ps1" : "PowerShell script — powerful system access.",
-    ".scr" : "Screen saver file — executable disguise.",
-    ".dll" : "Dynamic library — inject ho sakti hai doosre programs mein.",
-    ".sys" : "System driver — kernel level access.",
-    ".jar" : "Java archive — cross platform code run karta hai.",
-    ".apk" : "Android package — mobile malware.",
-    ".hta" : "HTML Application — browser se system access.",
-    ".lnk" : "Windows shortcut — malicious paths chupaata hai.",
-    ".reg" : "Registry file — system settings badal sakta hai.",
+    ".exe" : "Windows executable — can run code directly.",
+    ".bat" : "Windows batch script — runs shell commands.",
+    ".cmd" : "Windows command file — similar to a batch script.",
+    ".vbs" : "VBScript — often abused for Windows automation.",
+    ".ps1" : "PowerShell script — grants powerful system access.",
+    ".scr" : "Screen saver file — often used to disguise executables.",
+    ".dll" : "Dynamic library — can be injected into other programs.",
+    ".sys" : "System driver — operates at kernel level.",
+    ".jar" : "Java archive — runs cross-platform code.",
+    ".apk" : "Android package — mobile malware vector.",
+    ".hta" : "HTML Application — can access system features from a browser.",
+    ".lnk" : "Windows shortcut — can hide malicious target paths.",
+    ".reg" : "Registry file — can modify system settings.",
 }
 
 LANGUAGE_PATTERNS = {
