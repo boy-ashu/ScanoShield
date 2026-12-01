@@ -379,12 +379,12 @@ def fetch_cyber_news():
 # Add this endpoint in views.py
 @csrf_exempt
 def lookup_api(request):
-    """API endpoint servicing AJAX requests from locator.html and other interfaces."""
+    """API endpoint servicing AJAX requests from locator.html."""
     if request.method == "POST":
         try:
             data = json.loads(request.body)
-            query_val = data.get("query", "").strip()
-            query_type = data.get("type", "").strip() or utils.detect_input_type(query_val)
+            query_val = (data.get("query") or "").strip()
+            query_type = (data.get("type") or "").strip() or utils.detect_input_type(query_val)
 
             if query_type == "ip":
                 result = utils.lookup_ip(query_val)
@@ -396,6 +396,9 @@ def lookup_api(request):
                 result = utils.lookup_domain(query_val)
             else:
                 return JsonResponse({"error": "Unable to detect valid query type."}, status=400)
+
+            if isinstance(result, dict) and result.get("error"):
+                return JsonResponse({"error": result["error"], "result": result}, status=400)
 
             return JsonResponse({"status": "success", "result": result})
 

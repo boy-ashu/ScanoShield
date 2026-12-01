@@ -320,7 +320,6 @@
     <i id="toastIcon" class="fa-solid fa-circle-check text-emerald-400 text-lg"></i>
     <span id="toastMsg" class="text-xs font-medium">Notification message</span>
   </div>
-
   <script>
     /* ===================================================================
        Application State & Data Models
@@ -329,10 +328,8 @@
     let currentMarker = null;
     let currentAccuracyCircle = null;
     let currentSearchType = 'ip';
-    let lastScanData = null;
     let historyState = [];
 
-    // Preset Sample Data Mapping for Instant Interactivity
     const SAMPLE_PRESETS = {
       ip: [
         { label: 'Google Public DNS', value: '8.8.8.8' },
@@ -355,7 +352,6 @@
       ]
     };
 
-    // Simulated Threat & Geolocation Data Generator
     const MOCK_INTELLIGENCE_DB = {
       "github.com": { ip: "140.82.121.4", country: "United States", city: "San Francisco", region: "California", lat: 37.7749, lon: -122.4194, isp: "GitHub, Inc.", org: "AS36459 GitHub", threatScore: 5, mx: "alt1.aspmx.l.google.com" },
       "wikipedia.org": { ip: "185.15.183.160", country: "Netherlands", city: "Amsterdam", region: "North Holland", lat: 52.3676, lon: 4.9041, isp: "Wikimedia Foundation", org: "AS14907 Wikimedia", threatScore: 2, mx: "mx1001.wikimedia.org" },
@@ -365,95 +361,6 @@
       "+442079460912": { country: "United Kingdom", region: "London", carrier: "BT Group", lineType: "Landline", countryCode: "+44", lat: 51.5074, lon: -0.1278, threatScore: 0 },
       "+919876543210": { country: "India", region: "Maharashtra (Mumbai)", carrier: "Bharti Airtel", lineType: "Mobile", countryCode: "+91", lat: 19.0760, lon: 72.8777, threatScore: 18 }
     };
-
-    window.addEventListener('DOMContentLoaded', () => {
-  initMap();
-  setupTabs();
-  updateSampleChips();
-  loadHistory();
-
-  // Attach Form Listener if available
-  const searchForm = document.getElementById('searchForm');
-  if (searchForm) {
-    searchForm.addEventListener('submit', handleSearch);
-  }
-
-  // Execute default scan
-  performScan('8.8.8.8', 'ip');
-
-  const myIpBtn = document.getElementById('myIpBtn');
-  if (myIpBtn) {
-    myIpBtn.addEventListener('click', async () => {
-      selectTab('ip');
-      showToast('Fetching public IP and live device GPS...', 'info');
-
-      let myIp = 'Unknown';
-      try {
-        const ipRes = await fetch('https://api.ipify.org?format=json');
-        const ipData = await ipRes.json();
-        myIp = ipData.ip;
-        const targetInput = document.getElementById('targetInput');
-        if (targetInput) targetInput.value = myIp;
-        await performScan(myIp, 'ip');
-      } catch (err) {
-        showToast('Failed to fetch public IP', 'error');
-        return;
-      }
-
-      if ("geolocation" in navigator) {
-        navigator.geolocation.getCurrentPosition(
-          async (pos) => {
-            const gpsLat = pos.coords.latitude;
-            const gpsLon = pos.coords.longitude;
-            let city = "Current Location";
-            let region = "";
-            let country = "";
-
-            try {
-              const geoRes = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${gpsLat}&lon=${gpsLon}`);
-              const geoData = await geoRes.json();
-              if (geoData && geoData.address) {
-                const addr = geoData.address;
-                city = addr.suburb || addr.city || addr.town || addr.village || "Local Area";
-                region = addr.state_district || addr.state || "";
-                country = addr.country || "";
-              }
-            } catch (geoErr) {
-              console.warn("Reverse geocode failed:", geoErr);
-            }
-
-            updateMapLocation(
-              gpsLat,
-              gpsLon,
-              `My Device (${myIp})`,
-              region ? `${city}, ${region}` : city,
-              'Live Device GPS',
-              pos.coords.accuracy
-            );
-
-            const resCity = document.getElementById('resCity');
-            const resRegion = document.getElementById('resRegion');
-            const resCountry = document.getElementById('resCountry');
-            const mapAccuracy = document.getElementById('mapAccuracy');
-
-            if (resCity) resCity.textContent = city;
-            if (resRegion) resRegion.textContent = region || 'N/A';
-            if (resCountry) resCountry.textContent = country || 'N/A';
-            if (mapAccuracy) mapAccuracy.textContent = `~${Math.round(pos.coords.accuracy)}m (Live Device GPS)`;
-
-            showToast(`Live location updated for ${myIp}`, 'success');
-          },
-          () => {
-            showToast(`Loaded public IP (${myIp}) — GPS denied, showing ISP region`, 'info');
-          },
-          { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
-        );
-      } else {
-        showToast(`Loaded your public IP: ${myIp}`, 'success');
-      }
-    });
-  }
-});
 
     function getCookie(name) {
       let cookieValue = null;
@@ -470,19 +377,6 @@
       return cookieValue;
     }
 
-    async function executeIntelligenceScan() {
-      const inputElem = document.getElementById('targetInput');
-      const targetInput = inputElem ? inputElem.value.trim() : '';
-      const activeTab = document.querySelector('.type-tab.active')?.dataset.type || currentSearchType || 'ip';
-
-      if (!targetInput) {
-        alert("Please enter a target to scan.");
-        return;
-      }
-
-      await performScan(targetInput, activeTab);
-    }
-
     /* ===================================================================
        Map Engine Setup (Leaflet.js)
        =================================================================== */
@@ -495,9 +389,9 @@
       }
 
       map = L.map('map', {
-      center: [lat, lon],
-      zoom: 13,
-      zoomControl: true
+        center: [lat, lon],
+        zoom: 13,
+        zoomControl: true
       });
 
       L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=cb1_49dk_1_1c372a3289782fe39a53c87d', {
@@ -506,73 +400,75 @@
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
       }).addTo(map);
 
-  currentMarker = L.marker([lat, lon]).addTo(map);
+      currentMarker = L.marker([lat, lon]).addTo(map);
 
-  setTimeout(() => {
-    map.invalidateSize();
-  }, 300);
-}
-function updateMapLocation(lat, lon, label, city, isp, accuracyRadius = null) {
-  if (!map) return;
+      setTimeout(() => {
+        map.invalidateSize();
+      }, 300);
+    }
 
-  const parsedLat = parseFloat(lat);
-  const parsedLon = parseFloat(lon);
-  const validLat = Number.isFinite(parsedLat) ? parsedLat : 20.5937;
-  const validLon = Number.isFinite(parsedLon) ? parsedLon : 78.9629;
-  const position = [validLat, validLon];
+    function updateMapLocation(lat, lon, label, city, isp, accuracyRadius = null) {
+      if (!map) return;
 
-  if (currentMarker && map.hasLayer(currentMarker)) {
-    map.removeLayer(currentMarker);
-  }
-  if (currentAccuracyCircle && map.hasLayer(currentAccuracyCircle)) {
-    map.removeLayer(currentAccuracyCircle);
-  }
+      const parsedLat = parseFloat(lat);
+      const parsedLon = parseFloat(lon);
+      const validLat = Number.isFinite(parsedLat) ? parsedLat : 20.5937;
+      const validLon = Number.isFinite(parsedLon) ? parsedLon : 78.9629;
+      const position = [validLat, validLon];
 
-  const latElem = document.getElementById('mapLat');
-  const lonElem = document.getElementById('mapLon');
-  const accElem = document.getElementById('mapAccuracy');
+      if (currentMarker && map.hasLayer(currentMarker)) {
+        map.removeLayer(currentMarker);
+      }
+      if (currentAccuracyCircle && map.hasLayer(currentAccuracyCircle)) {
+        map.removeLayer(currentAccuracyCircle);
+      }
 
-  if (latElem) latElem.textContent = validLat.toFixed(4);
-  if (lonElem) lonElem.textContent = validLon.toFixed(4);
-  if (accElem) {
-    accElem.textContent = accuracyRadius
-      ? `~${Math.round(accuracyRadius)}m (Device GPS)`
-      : '~25km (Network / ISP Node)';
-  }
+      const latElem = document.getElementById('mapLat');
+      const lonElem = document.getElementById('mapLon');
+      const accElem = document.getElementById('mapAccuracy');
 
-  const customIcon = L.divIcon({
-    className: 'custom-map-pin',
-    html: `<div class="w-6 h-6 rounded-full bg-brand-500/40 border-2 border-brand-500 flex items-center justify-center glow-cyan animate-bounce">
-             <div class="w-2 h-2 rounded-full bg-white"></div>
-           </div>`,
-    iconSize: [24, 24],
-    iconAnchor: [12, 12]
-  });
+      if (latElem) latElem.textContent = validLat.toFixed(4);
+      if (lonElem) lonElem.textContent = validLon.toFixed(4);
+      if (accElem) {
+        accElem.textContent = accuracyRadius
+          ? `~${Math.round(accuracyRadius)}m (Device GPS)`
+          : '~25km (Network / ISP Node)';
+      }
 
-  currentMarker = L.marker(position, { icon: customIcon }).addTo(map);
+      const customIcon = L.divIcon({
+        className: 'custom-map-pin',
+        html: `<div class="w-6 h-6 rounded-full bg-brand-500/40 border-2 border-brand-500 flex items-center justify-center glow-cyan animate-bounce">
+                 <div class="w-2 h-2 rounded-full bg-white"></div>
+               </div>`,
+        iconSize: [24, 24],
+        iconAnchor: [12, 12]
+      });
 
-  currentAccuracyCircle = L.circle(position, {
-    color: '#06b6d4',
-    fillColor: '#06b6d4',
-    fillOpacity: 0.12,
-    radius: accuracyRadius || 20000
-  }).addTo(map);
+      currentMarker = L.marker(position, { icon: customIcon }).addTo(map);
 
-  currentMarker.bindPopup(`
-    <div class="p-1 font-mono text-xs">
-      <strong class="text-brand-500 block text-sm">${label || 'Target Location'}</strong>
-      <span class="text-slate-300 block mt-1"><i class="fa-solid fa-location-dot"></i> ${city || 'Unknown'}</span>
-      <span class="text-slate-300 block mt-0.5"><i class="fa-solid fa-network-wired"></i> ${isp || 'Network Node'}</span>
-      <span class="text-slate-400 text-[10px] block mt-0.5">${accuracyRadius ? 'Device Geolocation Fix' : 'Approximate Network Location'}</span>
-    </div>
-  `);
+      currentAccuracyCircle = L.circle(position, {
+        color: '#06b6d4',
+        fillColor: '#06b6d4',
+        fillOpacity: 0.12,
+        radius: accuracyRadius || 20000
+      }).addTo(map);
 
-  setTimeout(() => {
-    map.invalidateSize();
-    map.flyTo(position, accuracyRadius ? 14 : 11, { duration: 1.5 });
-    currentMarker.openPopup();
-  }, 100);
-}
+      currentMarker.bindPopup(`
+        <div class="p-1 font-mono text-xs">
+          <strong class="text-brand-500 block text-sm">${label || 'Target Location'}</strong>
+          <span class="text-slate-300 block mt-1"><i class="fa-solid fa-location-dot"></i> ${city || 'Unknown'}</span>
+          <span class="text-slate-300 block mt-0.5"><i class="fa-solid fa-network-wired"></i> ${isp || 'Network Node'}</span>
+          <span class="text-slate-400 text-[10px] block mt-0.5">${accuracyRadius ? 'Device Geolocation Fix' : 'Approximate Network Location'}</span>
+        </div>
+      `);
+
+      setTimeout(() => {
+        map.invalidateSize();
+        map.flyTo(position, accuracyRadius ? 14 : 11, { duration: 1.5 });
+        currentMarker.openPopup();
+      }, 100);
+    }
+
     function resetMapView() {
       if (currentMarker && map) {
         map.flyTo(currentMarker.getLatLng(), 10);
@@ -592,29 +488,10 @@ function updateMapLocation(lat, lon, label, city, isp, accuracyRadius = null) {
       });
     }
 
-    function getDeviceExactLocation() {
-      if (navigator.geolocation) {
-        navigator.geolocation.getCurrentPosition(
-          (position) => {
-            const lat = position.coords.latitude;
-            const lon = position.coords.longitude;
-            showToast("Exact GPS location acquired!", "success");
-            updateMapLocation(lat, lon, "Your Device", "Exact Device Location");
-          },
-          (error) => {
-            showToast("GPS Permission Denied. Falling back to IP lookup.", "error");
-          },
-          { enableHighAccuracy: true }
-        );
-      } else {
-        showToast("Geolocation is not supported by your browser.", "error");
-      }
-    }
-
     function selectTab(type) {
       currentSearchType = type;
       const tabs = document.querySelectorAll('.type-tab');
-      
+
       tabs.forEach(tab => {
         if (tab.getAttribute('data-type') === type) {
           tab.className = "type-tab active py-2 rounded-md transition text-slate-300 hover:text-white bg-slate-800 font-semibold text-brand-500 border border-slate-700 shadow-sm";
@@ -661,7 +538,7 @@ function updateMapLocation(lat, lon, label, city, isp, accuracyRadius = null) {
       const container = document.getElementById('sampleChips');
       if (!container) return;
       container.innerHTML = '';
-      
+
       const presets = SAMPLE_PRESETS[currentSearchType] || [];
       presets.forEach(p => {
         const chip = document.createElement('button');
@@ -701,6 +578,7 @@ function updateMapLocation(lat, lon, label, city, isp, accuracyRadius = null) {
       }
 
       let scanResult = null;
+      let backendError = null;
 
       try {
         const response = await fetch('/api/lookup/', {
@@ -712,18 +590,17 @@ function updateMapLocation(lat, lon, label, city, isp, accuracyRadius = null) {
           body: JSON.stringify({ query: target, type: type })
         });
 
-        if (response.ok) {
-          const data = await response.json();
-          if (data.status === "success") {
-            scanResult = data.result;
-          }
+        const data = await response.json();
+        if (response.ok && data.status === "success" && data.result && !data.result.error) {
+          scanResult = data.result;
+        } else {
+          backendError = data.error || data.result?.error || null;
         }
       } catch (err) {
-        console.warn("Backend API unavailable. Falling back to client-side lookup engine.", err);
+        console.warn("Backend API unreachable. Using client-side fallback.", err);
       }
 
-      // Fallback Engine if backend API is not responding
-      if (!scanResult) {
+      if (!scanResult && !backendError) {
         if (type === 'ip') scanResult = await fetchIpData(target);
         else if (type === 'domain') scanResult = await fetchDomainData(target);
         else if (type === 'email') scanResult = await fetchEmailData(target);
@@ -735,7 +612,7 @@ function updateMapLocation(lat, lon, label, city, isp, accuracyRadius = null) {
         addToHistory(target, type, scanResult.country || 'Unknown');
         showToast(`Scan complete for ${target}`, 'success');
       } else {
-        showToast("Lookup failed to process.", 'error');
+        showToast(backendError || "Lookup failed to process.", 'error');
       }
 
       if (submitBtn) {
@@ -746,107 +623,108 @@ function updateMapLocation(lat, lon, label, city, isp, accuracyRadius = null) {
 
     /* Client-side Fallback Data Handlers */
     async function fetchIpData(ip) {
-  let geoData = {
-    ip: ip,
-    country: "India",
-    countryCode: "IN",
-    region: "Uttarakhand",
-    city: "Dehradun",
-    timezone: "Asia/Kolkata",
-    lat: 30.3165,
-    lon: 78.0322,
-    isp: "Regional ISP",
-    asn: "AS-UNKNOWN",
-    threatScore: 0,
-    virustotal: { vt_enabled: false, vt_error: "Backend / API key not used" }
-  };
+      let geoData = {
+        ip: ip,
+        country: "India",
+        countryCode: "IN",
+        region: "Uttarakhand",
+        city: "Dehradun",
+        timezone: "Asia/Kolkata",
+        lat: 30.3165,
+        lon: 78.0322,
+        isp: "Regional ISP",
+        asn: "AS-UNKNOWN",
+        threatScore: 0,
+        virustotal: { vt_enabled: false, vt_error: "Backend / API key not used" }
+      };
 
-  try {
-    const res = await fetch(`https://ipapi.co/${encodeURIComponent(ip)}/json/`);
-    if (res.ok) {
-      const data = await res.json();
-      if (!data.error) {
-        geoData = {
-          ip: data.ip || ip,
-          country: data.country_name || "Unknown",
-          countryCode: data.country_code || "",
-          region: data.region || "Unknown",
-          city: data.city || "Unknown City",
-          timezone: data.timezone || "UTC",
-          lat: parseFloat(data.latitude) || 20.5937,
-          lon: parseFloat(data.longitude) || 78.9629,
-          isp: data.org || data.asn || "Regional ISP",
-          asn: data.asn || "AS-UNKNOWN",
-          threatScore: 0,
-          virustotal: { vt_enabled: false, vt_error: "Use Django backend for VT scan" }
+      try {
+        const res = await fetch(`https://ipapi.co/${encodeURIComponent(ip)}/json/`);
+        if (res.ok) {
+          const data = await res.json();
+          if (!data.error) {
+            geoData = {
+              ip: data.ip || ip,
+              country: data.country_name || "Unknown",
+              countryCode: data.country_code || "",
+              region: data.region || "Unknown",
+              city: data.city || "Unknown City",
+              timezone: data.timezone || "UTC",
+              lat: parseFloat(data.latitude) || 20.5937,
+              lon: parseFloat(data.longitude) || 78.9629,
+              isp: data.org || data.asn || "Regional ISP",
+              asn: data.asn || "AS-UNKNOWN",
+              threatScore: 0,
+              virustotal: { vt_enabled: false, vt_error: "Use Django backend for VT scan" }
+            };
+          }
+        }
+      } catch (e) {
+        console.warn("IP geolocation fallback triggered:", e);
+      }
+
+      return geoData;
+    }
+
+    async function fetchDomainData(domain) {
+      const cleanDomain = domain.trim().toLowerCase();
+      const mock = MOCK_INTELLIGENCE_DB[cleanDomain];
+      if (mock) {
+        return {
+          domain: cleanDomain,
+          resolvedIp: mock.ip,
+          country: mock.country,
+          region: mock.region,
+          city: mock.city,
+          lat: mock.lat,
+          lon: mock.lon,
+          isp: mock.isp,
+          asn: mock.org,
+          mxRecord: mock.mx || `mail.${cleanDomain}`,
+          threatScore: mock.threatScore
         };
       }
-    }
-  } catch (e) {
-    console.warn("IP geolocation fallback triggered:", e);
-  }
 
-  return geoData;
-}
-async function fetchDomainData(domain) {
-  const cleanDomain = domain.trim().toLowerCase();
-  const mock = MOCK_INTELLIGENCE_DB[cleanDomain];
-  if (mock) {
-    return {
-      domain: cleanDomain,
-      resolvedIp: mock.ip,
-      country: mock.country,
-      region: mock.region,
-      city: mock.city,
-      lat: mock.lat,
-      lon: mock.lon,
-      isp: mock.isp,
-      asn: mock.org,
-      mxRecord: mock.mx || `mail.${cleanDomain}`,
-      threatScore: mock.threatScore
-    };
-  }
+      try {
+        const dnsRes = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(cleanDomain)}&type=A`);
+        const dnsData = await dnsRes.json();
+        const aRecord = (dnsData.Answer || []).find(rec => rec.type === 1);
+        const resolvedIp = aRecord ? aRecord.data : null;
 
-  try {
-    const dnsRes = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(cleanDomain)}&type=A`);
-    const dnsData = await dnsRes.json();
-    const aRecord = (dnsData.Answer || []).find(rec => rec.type === 1);
-    const resolvedIp = aRecord ? aRecord.data : null;
+        if (resolvedIp) {
+          const ipInfo = await fetchIpData(resolvedIp);
+          return {
+            domain: cleanDomain,
+            resolvedIp: resolvedIp,
+            country: ipInfo.country,
+            region: ipInfo.region,
+            city: ipInfo.city,
+            lat: ipInfo.lat,
+            lon: ipInfo.lon,
+            isp: ipInfo.isp,
+            asn: ipInfo.asn,
+            mxRecord: `mail.${cleanDomain}`,
+            threatScore: ipInfo.threatScore ?? 4
+          };
+        }
+      } catch (err) {
+        console.warn("Live DNS lookup failed:", err);
+      }
 
-    if (resolvedIp) {
-      const ipInfo = await fetchIpData(resolvedIp);
       return {
         domain: cleanDomain,
-        resolvedIp: resolvedIp,
-        country: ipInfo.country,
-        region: ipInfo.region,
-        city: ipInfo.city,
-        lat: ipInfo.lat,
-        lon: ipInfo.lon,
-        isp: ipInfo.isp,
-        asn: ipInfo.asn,
-        mxRecord: `mail.${cleanDomain}`,
-        threatScore: ipInfo.threatScore ?? 4
+        resolvedIp: "104.21.88.12",
+        country: "United States",
+        region: "Oregon",
+        city: "Portland",
+        lat: 45.5152,
+        lon: -122.6784,
+        isp: "Cloudflare, Inc. CDN",
+        asn: "AS13335 Cloudflare",
+        mxRecord: `mx1.${cleanDomain}`,
+        threatScore: 4
       };
     }
-  } catch (err) {
-    console.warn("Live DNS lookup failed:", err);
-  }
-
-  return {
-    domain: cleanDomain,
-    resolvedIp: "104.21.88.12",
-    country: "United States",
-    region: "Oregon",
-    city: "Portland",
-    lat: 45.5152,
-    lon: -122.6784,
-    isp: "Cloudflare, Inc. CDN",
-    asn: "AS13335 Cloudflare",
-    mxRecord: `mx1.${cleanDomain}`,
-    threatScore: 4
-  };
-}
 
     async function fetchEmailData(email) {
       const rawHeaderElem = document.getElementById('rawHeaderInput');
@@ -913,183 +791,176 @@ async function fetchDomainData(domain) {
        UI Rendering Functions
        =================================================================== */
     function renderResults(data, target, type) {
-  const lat = parseFloat(data.latitude || data.lat);
-  const lon = parseFloat(data.longitude || data.lon);
-  const city = data.city || data.region || 'Unknown Region';
-  const isp = data.isp_organization || data.carrier || data.isp || 'Network Node';
+      const lat = parseFloat(data.latitude || data.lat);
+      const lon = parseFloat(data.longitude || data.lon);
+      const city = data.city || data.region || 'Unknown Region';
+      const isp = data.isp_organization || data.carrier || data.isp || 'Network Node';
 
-  if (!isNaN(lat) && !isNaN(lon)) {
-    updateMapLocation(lat, lon, target, city, isp);
-  }
-
-  const titleElem = document.getElementById('resultTitle');
-  const badgeElem = document.getElementById('resultBadge');
-  if (titleElem) titleElem.textContent = target;
-  if (badgeElem) badgeElem.textContent = `${type.toUpperCase()} ANALYSIS`;
-
-  const riskBadge = document.getElementById('riskBadge');
-  const score = data.threatScore || 0;
-  if (riskBadge) {
-    if (score > 50) {
-      riskBadge.className = "text-xs font-bold text-rose-500 flex items-center justify-end gap-1";
-      riskBadge.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i> High Risk (${score}/100)`;
-    } else if (score > 15) {
-      riskBadge.className = "text-xs font-bold text-amber-400 flex items-center justify-end gap-1";
-      riskBadge.innerHTML = `<i class="fa-solid fa-circle-exclamation"></i> Moderate Risk (${score}/100)`;
-    } else {
-      riskBadge.className = "text-xs font-bold text-emerald-400 flex items-center justify-end gap-1";
-      riskBadge.innerHTML = `<i class="fa-solid fa-shield-halved"></i> Low Risk (${score}/100)`;
-    }
-  }
-
-  const setElemText = (id, val) => {
-    const el = document.getElementById(id);
-    if (el) el.textContent = val || 'N/A';
-  };
-
-  setElemText('resCountry', data.country);
-  setElemText('resRegion', data.region);
-  setElemText('resCity', city);
-  setElemText('resTimezone', data.timezone);
-  setElemText('resISP', isp);
-  setElemText('resASN', data.asn);
-  setElemText('resOrg', isp);
-
-  const metaContainer = document.getElementById('typeSpecificMeta');
-  if (metaContainer) {
-    metaContainer.innerHTML = '';
-
-    if (type === 'ip') {
-      const vt = data.virustotal || {};
-      const vtSummary = vt.vt_enabled
-        ? `${vt.vt_malicious ?? 0} Malicious / ${vt.vt_suspicious ?? 0} Suspicious`
-        : (vt.vt_error || 'VT Not Configured');
-
-      const vtColor = (vt.vt_malicious || 0) > 0
-        ? 'text-rose-400'
-        : ((vt.vt_suspicious || 0) > 0 ? 'text-amber-400' : 'text-emerald-400');
-
-      metaContainer.innerHTML = `
-        <div><span class="text-slate-500 block text-[10px]">VIRUSTOTAL DETECTIONS</span><span class="${vtColor}">${vtSummary}</span></div>
-        <div><span class="text-slate-500 block text-[10px]">VT REPUTATION</span><span class="text-slate-200">${vt.vt_enabled ? (vt.vt_reputation ?? 0) : 'N/A'}</span></div>
-        <div><span class="text-slate-500 block text-[10px]">NETWORK / CIDR</span><span class="text-slate-200">${vt.vt_network || data.asn || 'N/A'}</span></div>
-      `;
-    } else if (type === 'domain') {
-      metaContainer.innerHTML = `
-        <div><span class="text-slate-500 block text-[10px]">RESOLVED SERVER IP</span><span class="text-brand-500">${data.resolvedIp || 'N/A'}</span></div>
-        <div><span class="text-slate-500 block text-[10px]">PRIMARY MX RECORD</span><span class="text-slate-200">${data.mxRecord || 'N/A'}</span></div>
-        <div><span class="text-slate-500 block text-[10px]">HOSTING TYPE</span><span class="text-slate-200">Cloud Infrastructure</span></div>
-      `;
-    } else if (type === 'email') {
-      metaContainer.innerHTML = `
-        <div><span class="text-slate-500 block text-[10px]">MAIL SERVER IP</span><span class="text-brand-500">${data.extractedHeaderIp || 'N/A'}</span></div>
-        <div><span class="text-slate-500 block text-[10px]">MX GATEWAY</span><span class="text-slate-200">${data.mxRecord || 'N/A'}</span></div>
-        <div><span class="text-slate-500 block text-[10px]">HEADER ORIGIN TRACE</span><span class="text-emerald-400">${data.extractedHeaderIp ? 'IP Extracted' : 'Standard MX'}</span></div>
-      `;
-    } else if (type === 'phone') {
-      metaContainer.innerHTML = `
-        <div><span class="text-slate-500 block text-[10px]">TELECOM CARRIER</span><span class="text-brand-500">${data.carrier || isp}</span></div>
-        <div><span class="text-slate-500 block text-[10px]">LINE TYPE</span><span class="text-slate-200">${data.lineType || 'Mobile'}</span></div>
-        <div><span class="text-slate-500 block text-[10px]">COUNTRY DIALING CODE</span><span class="text-slate-200">${data.countryCode || 'N/A'}</span></div>
-      `;
-    }
-  }
-
-  const jsonElem = document.getElementById('jsonPayload');
-  if (jsonElem) jsonElem.textContent = JSON.stringify(data, null, 2);
-}
-
-/* ===================================================================
-   App Initialization & Lookup My IP + GPS
-   =================================================================== */
-window.addEventListener('DOMContentLoaded', () => {
-  initMap();
-  setupTabs();
-  updateSampleChips();
-  loadHistory();
-
-  const searchForm = document.getElementById('searchForm');
-  if (searchForm) {
-    searchForm.addEventListener('submit', handleSearch);
-  }
-
-  performScan('8.8.8.8', 'ip');
-
-  const myIpBtn = document.getElementById('myIpBtn');
-  if (myIpBtn) {
-    myIpBtn.addEventListener('click', async () => {
-      selectTab('ip');
-      showToast('Fetching public IP and checking device location...', 'info');
-
-      let myIp = 'Unknown';
-      try {
-        const ipRes = await fetch('https://api.ipify.org?format=json');
-        const ipData = await ipRes.json();
-        myIp = ipData.ip;
-        const targetInput = document.getElementById('targetInput');
-        if (targetInput) targetInput.value = myIp;
-        await performScan(myIp, 'ip');
-      } catch (err) {
-        showToast('Failed to fetch public IP', 'error');
-        return;
+      if (!isNaN(lat) && !isNaN(lon)) {
+        updateMapLocation(lat, lon, target, city, isp);
       }
 
-      if (!("geolocation" in navigator)) {
-        showToast('Browser geolocation unsupported — showing IP location.', 'error');
-        return;
+      const titleElem = document.getElementById('resultTitle');
+      const badgeElem = document.getElementById('resultBadge');
+      if (titleElem) titleElem.textContent = target;
+      if (badgeElem) badgeElem.textContent = `${type.toUpperCase()} ANALYSIS`;
+
+      const riskBadge = document.getElementById('riskBadge');
+      const score = data.threatScore || 0;
+      if (riskBadge) {
+        if (score > 50) {
+          riskBadge.className = "text-xs font-bold text-rose-500 flex items-center justify-end gap-1";
+          riskBadge.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i> High Risk (${score}/100)`;
+        } else if (score > 15) {
+          riskBadge.className = "text-xs font-bold text-amber-400 flex items-center justify-end gap-1";
+          riskBadge.innerHTML = `<i class="fa-solid fa-circle-exclamation"></i> Moderate Risk (${score}/100)`;
+        } else {
+          riskBadge.className = "text-xs font-bold text-emerald-400 flex items-center justify-end gap-1";
+          riskBadge.innerHTML = `<i class="fa-solid fa-shield-halved"></i> Low Risk (${score}/100)`;
+        }
       }
 
-      navigator.geolocation.getCurrentPosition(
-        async (pos) => {
-          const gpsLat = pos.coords.latitude;
-          const gpsLon = pos.coords.longitude;
-          let city = "Current Location";
-          let region = "";
-          let country = "";
+      const setElemText = (id, val) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = val || 'N/A';
+      };
 
+      setElemText('resCountry', data.country);
+      setElemText('resRegion', data.region);
+      setElemText('resCity', city);
+      setElemText('resTimezone', data.timezone);
+      setElemText('resISP', isp);
+      setElemText('resASN', data.asn);
+      setElemText('resOrg', isp);
+
+      const metaContainer = document.getElementById('typeSpecificMeta');
+      if (metaContainer) {
+        metaContainer.innerHTML = '';
+
+        if (type === 'ip') {
+          const sourcesText = Array.isArray(data.sources) && data.sources.length
+            ? data.sources.join(', ')
+            : 'Backend Lookup';
+          const hubCity = data.providerCity || city;
+          const localityText = data.locality || data.postal_code || 'N/A';
+
+          metaContainer.innerHTML = `
+            <div><span class="text-slate-500 block text-[10px]">ISP HUB CITY</span><span class="text-brand-500">${hubCity}</span></div>
+            <div><span class="text-slate-500 block text-[10px]">PROVIDERS QUERIED</span><span class="text-slate-200">${sourcesText}</span></div>
+            <div><span class="text-slate-500 block text-[10px]">LOCALITY / POSTAL</span><span class="text-slate-200">${localityText}</span></div>
+          `;
+        } else if (type === 'domain') {
+          metaContainer.innerHTML = `
+            <div><span class="text-slate-500 block text-[10px]">RESOLVED SERVER IP</span><span class="text-brand-500">${data.resolvedIp || 'N/A'}</span></div>
+            <div><span class="text-slate-500 block text-[10px]">PRIMARY MX RECORD</span><span class="text-slate-200">${data.mxRecord || 'N/A'}</span></div>
+            <div><span class="text-slate-500 block text-[10px]">HOSTING TYPE</span><span class="text-slate-200">Cloud Infrastructure</span></div>
+          `;
+        } else if (type === 'email') {
+          metaContainer.innerHTML = `
+            <div><span class="text-slate-500 block text-[10px]">MAIL SERVER IP</span><span class="text-brand-500">${data.extractedHeaderIp || 'N/A'}</span></div>
+            <div><span class="text-slate-500 block text-[10px]">MX GATEWAY</span><span class="text-slate-200">${data.mxRecord || 'N/A'}</span></div>
+            <div><span class="text-slate-500 block text-[10px]">HEADER ORIGIN TRACE</span><span class="text-emerald-400">${data.extractedHeaderIp ? 'IP Extracted' : 'Standard MX'}</span></div>
+          `;
+        } else if (type === 'phone') {
+          metaContainer.innerHTML = `
+            <div><span class="text-slate-500 block text-[10px]">TELECOM CARRIER</span><span class="text-brand-500">${data.carrier || isp}</span></div>
+            <div><span class="text-slate-500 block text-[10px]">LINE TYPE</span><span class="text-slate-200">${data.lineType || 'Mobile'}</span></div>
+            <div><span class="text-slate-500 block text-[10px]">COUNTRY DIALING CODE</span><span class="text-slate-200">${data.countryCode || 'N/A'}</span></div>
+          `;
+        }
+      }
+
+      const jsonElem = document.getElementById('jsonPayload');
+      if (jsonElem) jsonElem.textContent = JSON.stringify(data, null, 2);
+    }
+
+    /* ===================================================================
+       App Initialization & Lookup My IP + GPS
+       =================================================================== */
+    window.addEventListener('DOMContentLoaded', () => {
+      initMap();
+      setupTabs();
+      updateSampleChips();
+      loadHistory();
+
+      performScan('8.8.8.8', 'ip');
+
+      const myIpBtn = document.getElementById('myIpBtn');
+      if (myIpBtn) {
+        myIpBtn.addEventListener('click', async () => {
+          selectTab('ip');
+          showToast('Fetching public IP and checking device location...', 'info');
+
+          let myIp = 'Unknown';
           try {
-            const geoRes = await fetch(
-              `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${gpsLat}&lon=${gpsLon}`
-            );
-            const geoData = await geoRes.json();
-            if (geoData && geoData.address) {
-              const addr = geoData.address;
-              city = addr.suburb || addr.neighbourhood || addr.city || addr.town || addr.village || "Local Area";
-              region = addr.state_district || addr.state || "";
-              country = addr.country || "";
-            }
-          } catch (geoErr) {
-            console.warn("Reverse geocode failed:", geoErr);
+            const ipRes = await fetch('https://api.ipify.org?format=json');
+            const ipData = await ipRes.json();
+            myIp = ipData.ip;
+            const targetInput = document.getElementById('targetInput');
+            if (targetInput) targetInput.value = myIp;
+            await performScan(myIp, 'ip');
+          } catch (err) {
+            showToast('Failed to fetch public IP', 'error');
+            return;
           }
 
-          updateMapLocation(
-            gpsLat,
-            gpsLon,
-            `My Device (${myIp})`,
-            region ? `${city}, ${region}` : city,
-            'Device Geolocation',
-            pos.coords.accuracy
+          if (!("geolocation" in navigator)) {
+            showToast('Browser geolocation unsupported — showing IP location.', 'error');
+            return;
+          }
+
+          navigator.geolocation.getCurrentPosition(
+            async (pos) => {
+              const gpsLat = pos.coords.latitude;
+              const gpsLon = pos.coords.longitude;
+              let city = "Current Location";
+              let region = "";
+              let country = "";
+
+              try {
+                const geoRes = await fetch(
+                  `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${gpsLat}&lon=${gpsLon}`
+                );
+                const geoData = await geoRes.json();
+                if (geoData && geoData.address) {
+                  const addr = geoData.address;
+                  city = addr.suburb || addr.neighbourhood || addr.city || addr.town || addr.village || "Local Area";
+                  region = addr.state_district || addr.state || "";
+                  country = addr.country || "";
+                }
+              } catch (geoErr) {
+                console.warn("Reverse geocode failed:", geoErr);
+              }
+
+              updateMapLocation(
+                gpsLat,
+                gpsLon,
+                `My Device (${myIp})`,
+                region ? `${city}, ${region}` : city,
+                'Device Geolocation',
+                pos.coords.accuracy
+              );
+
+              const resCity = document.getElementById('resCity');
+              const resRegion = document.getElementById('resRegion');
+              const resCountry = document.getElementById('resCountry');
+
+              if (resCity) resCity.textContent = city;
+              if (resRegion) resRegion.textContent = region || 'N/A';
+              if (resCountry) resCountry.textContent = country || 'N/A';
+
+              showToast(`Location updated: ${city}`, 'success');
+            },
+            (err) => {
+              console.warn("Geolocation failed:", err.code, err.message);
+              showToast(`Geolocation unavailable — showing IP network location`, 'error');
+            },
+            { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 }
           );
-
-          const resCity = document.getElementById('resCity');
-          const resRegion = document.getElementById('resRegion');
-          const resCountry = document.getElementById('resCountry');
-
-          if (resCity) resCity.textContent = city;
-          if (resRegion) resRegion.textContent = region || 'N/A';
-          if (resCountry) resCountry.textContent = country || 'N/A';
-
-          showToast(`Location updated: ${city}`, 'success');
-        },
-        (err) => {
-          console.warn("Geolocation failed:", err.code, err.message);
-          showToast(`Geolocation unavailable — showing IP network location`, 'error');
-        },
-        { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 }
-      );
+        });
+      }
     });
-  }
-});
+
     /* ===================================================================
        Search History & Inspector Features
        =================================================================== */
@@ -1097,7 +968,7 @@ window.addEventListener('DOMContentLoaded', () => {
       const item = { target, type, country, timestamp: new Date().toLocaleTimeString() };
       historyState.unshift(item);
       if (historyState.length > 8) historyState.pop();
-      
+
       saveHistory();
       renderHistory();
     }
@@ -1200,6 +1071,6 @@ window.addEventListener('DOMContentLoaded', () => {
         toast.classList.add('translate-y-20', 'opacity-0');
       }, 3500);
     }
-</script>
+  </script>
 </body>
 </html>

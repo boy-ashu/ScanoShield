@@ -15,16 +15,13 @@ def fetch_cyber_news():
     
     for url in feeds:
         feed = feedparser.parse(url)
-        for entry in feed.entries[:6]: # हर सोर्स से टॉप 6 ख़बरें
-            # HTML कंटेंट से इमेज निकालने के लिए BeautifulSoup का उपयोग
+        for entry in feed.entries[:6]:
             summary_html = entry.get('summary', '') or entry.get('description', '')
             soup = BeautifulSoup(summary_html, 'html.parser')
-            
-            # इमेज ढूंढने की कोशिश (अगर RSS में मौजूद हो)
             img_tag = soup.find('img')
             image_url = img_tag['src'] if img_tag else None
             
-            # अगर इमेज नहीं मिली, तो एक डिफ़ॉल्ट साइबर टेक इमेज सेट करें
+    
             if not image_url:
                 image_url = "https://images.unsplash.com/photo-1550751827-4bd374c3f58b?q=80&w=500&auto=format&fit=crop"
 

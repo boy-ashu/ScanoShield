@@ -48,12 +48,19 @@ def _from_ipwho(ip):
         raise ValueError(d.get("message", "ipwho.is failed"))
     conn = d.get("connection") or {}
     return {
-        "ip": d.get("ip"), "city": d.get("city"), "region": d.get("region"),
-        "country": d.get("country"), "country_code": d.get("country_code"),
-        "postal": d.get("postal"), "lat": d.get("latitude"), "lon": d.get("longitude"),
+        "ip": d.get("ip"),
+        "city": d.get("city"),
+        "region": d.get("region"),
+        "country": d.get("country"),
+        "country_code": d.get("country_code"),
+        "postal": d.get("postal"),
+        "lat": d.get("latitude"),
+        "lon": d.get("longitude"),
         "timezone": (d.get("timezone") or {}).get("id"),
         "asn": f"AS{conn['asn']}" if conn.get("asn") else None,
-        "isp": conn.get("isp") or conn.get("org"), "org": conn.get("org"),
+        "isp": conn.get("isp") or conn.get("org"),
+        "org": conn.get("org"),
+        "source": "ipwho.is",
     }
 
 
@@ -227,6 +234,46 @@ def get_active_connection_info():
         
     return active_conn, route_info
 
+def _reverse_geocode_city(lat, lon):
+    """Uses Nominatim to get exact city/locality from lat/lon coordinates."""
+    if lat is None or lon is None:
+        return None
+    try:
+        resp = requests.get(
+            "https://nominatim.openstreetmap.org/reverse",
+            params={
+                "lat": lat,
+                "lon": lon,
+                "format": "jsonv2",
+                "addressdetails": 1,
+                "accept-language": "en",
+            },
+            headers={"User-Agent": "GeoIntel-Locator/2.4"},
+            timeout=6,
+        )
+        data = resp.json() if resp.ok else {}
+        addr = data.get("address") or {}
+        city = (
+            addr.get("city")
+            or addr.get("town")
+            or addr.get("municipality")
+            or addr.get("village")
+            or addr.get("suburb")
+            or addr.get("city_district")
+            or addr.get("county")
+        )
+        suburb = addr.get("suburb") or addr.get("neighbourhood") or addr.get("city_district")
+        return {
+            "city": city,
+            "suburb": suburb if suburb and suburb != city else None,
+            "region": addr.get("state") or addr.get("state_district"),
+            "country": addr.get("country"),
+            "postal": addr.get("postcode"),
+            "display_name": data.get("display_name"),
+        }
+    except Exception:
+        return None
+
 def get_arp_devices():
     """Scans local ARP table for connected endpoints."""
     devices = []
@@ -263,66 +310,75 @@ def detect_input_type(value: str) -> str:
         return "domain"
     return "unknown"
 
+
 def lookup_ip(ip_str):
-    """Tries three providers in turn so one rate limit doesn't break the tool."""
+    """Queries multiple IP providers + Nominatim reverse geocoding for exact city name."""
     ip_str = (ip_str or "").strip()
+    if not ip_str:
+        try:
+            ip_str = requests.get("https://api.ipify.org", timeout=5).text.strip()
+        except Exception:
+            return {"error": "Could not determine public IP."}
+
     problem = _check_public_ip(ip_str)
     if problem:
         return {"error": problem}
 
+    hits = []
     errors = []
-    for provider in (_from_ipwho, _from_ipapi_co, _from_ip_api):
+    for provider in (_from_ip_api, _from_ipwho, _from_ipapi_co):
         try:
             r = provider(ip_str)
-            if r.get("lat") is None or r.get("lon") is None:
-                raise ValueError("no coordinates returned")
-            return {
-                "type": "IP Geolocation",
-                "ip_address": r["ip"] or ip_str,
-                "city": r["city"] or "Unknown",
-                "region": r["region"] or "Unknown",
-                "country": f"{r['country']} ({r['country_code']})",
-                "postal_code": r["postal"] or "N/A",
-                "timezone": r["timezone"] or "N/A",
-                "asn": r["asn"] or "N/A",
-                "isp_organization": r["isp"] or "Unknown ISP",
-                "latitude": float(r["lat"]),
-                "longitude": float(r["lon"]),
-                "source": provider.__name__.replace("_from_", ""),
-                "note": "Approximate city/ISP-level location. Not a street address.",
-            }
+            if r.get("lat") is not None and r.get("lon") is not None:
+                hits.append(r)
         except Exception as e:
             errors.append(f"{provider.__name__}: {e}")
-    return {"error": "All lookup providers failed. " + " | ".join(errors)}
 
-def lookup_ip(ip_str):
-    """Queries ipapi.co for IP geolocation details."""
-    ip_str = ip_str.strip()
-    url = f"https://ipapi.co/{ip_str}/json/" if ip_str else "https://ipapi.co/json/"
-    
-    req = urllib.request.Request(url, headers={'User-Agent': 'ScanoShield-Locator/1.0'})
-    try:
-        with urllib.request.urlopen(req, timeout=5) as response:
-            data = json.loads(response.read().decode())
-            
-            if data.get("error"):
-                return {"error": data.get("reason", "Invalid IP or rate limit reached.")}
-            
-            return {
-                "type": "IP Geolocation",
-                "ip_address": data.get("ip"),
-                "city": data.get("city", "Unknown"),
-                "region": data.get("region", "Unknown"),
-                "country": f"{data.get('country_name')} ({data.get('country_code')})",
-                "postal_code": data.get("postal", "N/A"),
-                "isp_organization": data.get("org", "Unknown ISP"),
-                "coordinates": f"{data.get('latitude')}, {data.get('longitude')}",
-                "latitude": data.get("latitude"),
-                "longitude": data.get("longitude"),
-                "note": "IP locations represent ISP routing nodes and server hubs, not precise street-level physical addresses."
-            }
-    except Exception as e:
-        return {"error": f"Lookup failed: {str(e)}"}
+    if not hits:
+        return {"error": "All lookup providers failed. " + " | ".join(errors)}
+
+    primary = hits[0]
+    lat = float(primary["lat"])
+    lon = float(primary["lon"])
+
+    city_votes = Counter()
+    city_map = {}
+    for h in hits:
+        c = (h.get("city") or "").strip()
+        if c:
+            k = c.lower()
+            city_votes[k] += 1
+            city_map.setdefault(k, c)
+
+    provider_city = city_map[city_votes.most_common(1)[0][0]] if city_votes else (primary.get("city") or "Unknown")
+    geo = _reverse_geocode_city(lat, lon) or {}
+    exact_city = geo.get("city") or provider_city or "Unknown"
+    if geo.get("suburb") and exact_city != "Unknown" and geo["suburb"].lower() != exact_city.lower():
+        exact_city = f"{exact_city} ({geo['suburb']})"
+
+    country_name = geo.get("country") or primary.get("country") or "Unknown"
+    country_code = primary.get("country_code") or ""
+    country_display = f"{country_name} ({country_code})" if country_code and country_code not in country_name else country_name
+
+    return {
+        "type": "IP Geolocation",
+        "ip_address": primary.get("ip") or ip_str,
+        "city": exact_city,
+        "providerCity": provider_city,
+        "region": geo.get("region") or primary.get("region") or "Unknown",
+        "country": country_display,
+        "postal_code": geo.get("postal") or primary.get("postal") or "N/A",
+        "timezone": primary.get("timezone") or "N/A",
+        "asn": primary.get("asn") or "N/A",
+        "isp_organization": primary.get("isp") or primary.get("org") or "Unknown ISP",
+        "latitude": lat,
+        "longitude": lon,
+        "locality": geo.get("display_name") or "",
+        "sources": [h.get("source") for h in hits],
+        "threatScore": 0,
+        "note": "Approximate city/ISP-level location refined via coordinates.",
+    }
+
 
 
 def lookup_phone(phone_str: str) -> dict:
@@ -369,34 +425,52 @@ def lookup_phone(phone_str: str) -> dict:
             "longitude": 78.9629,
             "threatScore": 5
         }
-
 def _from_ipapi_co(ip):
-    d = requests.get(f"https://ipapi.co/{ip}/json/", timeout=6,
-                     headers={"User-Agent": "ScanoShield-Locator/1.0"}).json()
+    d = requests.get(
+        f"https://ipapi.co/{ip}/json/",
+        timeout=6,
+        headers={"User-Agent": "GeoIntel-Locator/2.4"},
+    ).json()
     if d.get("error"):
         raise ValueError(d.get("reason", "ipapi.co failed"))
     return {
-        "ip": d.get("ip"), "city": d.get("city"), "region": d.get("region"),
-        "country": d.get("country_name"), "country_code": d.get("country_code"),
-        "postal": d.get("postal"), "lat": d.get("latitude"), "lon": d.get("longitude"),
-        "timezone": d.get("timezone"), "asn": d.get("asn"),
-        "isp": d.get("org"), "org": d.get("org"),
+        "ip": d.get("ip"),
+        "city": d.get("city"),
+        "region": d.get("region"),
+        "country": d.get("country_name"),
+        "country_code": d.get("country_code"),
+        "postal": d.get("postal"),
+        "lat": d.get("latitude"),
+        "lon": d.get("longitude"),
+        "timezone": d.get("timezone"),
+        "asn": d.get("asn"),
+        "isp": d.get("org"),
+        "org": d.get("org"),
+        "source": "ipapi.co",
     }
 
 def _from_ip_api(ip):
-    # ip-api.com free tier is HTTP only
     d = requests.get(
         f"http://ip-api.com/json/{ip}"
         "?fields=status,message,country,countryCode,regionName,city,zip,lat,lon,timezone,isp,org,as,query",
-        timeout=6).json()
+        timeout=6,
+    ).json()
     if d.get("status") != "success":
         raise ValueError(d.get("message", "ip-api failed"))
     return {
-        "ip": d.get("query"), "city": d.get("city"), "region": d.get("regionName"),
-        "country": d.get("country"), "country_code": d.get("countryCode"),
-        "postal": d.get("zip"), "lat": d.get("lat"), "lon": d.get("lon"),
-        "timezone": d.get("timezone"), "asn": (d.get("as") or "").split(" ")[0] or None,
-        "isp": d.get("isp"), "org": d.get("org"),
+        "ip": d.get("query"),
+        "city": d.get("city"),
+        "region": d.get("regionName"),
+        "country": d.get("country"),
+        "country_code": d.get("countryCode"),
+        "postal": d.get("zip"),
+        "lat": d.get("lat"),
+        "lon": d.get("lon"),
+        "timezone": d.get("timezone"),
+        "asn": (d.get("as") or "").split(" ")[0] or None,
+        "isp": d.get("isp"),
+        "org": d.get("org"),
+        "source": "ip-api.com",
     }
 
 def lookup_email(email_str):
